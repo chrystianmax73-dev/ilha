@@ -19,4 +19,5 @@
     <string name="reply_sent">Resposta enviada</string>
     <string name="reply_hint">Responder…</string>
     <string name="send">Enviar</string>
+    <string name="case_open">Estojo aberto</string>
 </resources>

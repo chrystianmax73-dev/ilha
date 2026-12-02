@@ -43,7 +43,14 @@ class ReplyInfo(val action: PendingIntent, val inputs: Array<RemoteInput>, val r
 
 enum class AudioType { BUDS, BUDS_OFF, CAR, CAR_OFF }
 
-data class AudioInfo(val type: AudioType, val level: Int? = null)
+/** [left], [right] and [caseLevel] are percentages from the AirPods' own signal, when it was heard. */
+data class AudioInfo(
+    val type: AudioType,
+    val level: Int? = null,
+    val left: Int? = null,
+    val right: Int? = null,
+    val caseLevel: Int? = null,
+)
 
 /** Intents come from the dialer's own notification. */
 data class CallInfo(

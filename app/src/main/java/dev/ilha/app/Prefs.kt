@@ -63,6 +63,11 @@ class Prefs(context: Context) {
     /** The ready-made answers, without the blank ones. */
     fun replies(): List<String> = listOf(reply1, reply2, reply3).map { it.trim() }.filter { it.isNotEmpty() }
 
+    /** Listen for AirPods opening their case. It scans Bluetooth, but only while the screen is on. */
+    var detectCase: Boolean
+        get() = bool("case", true)
+        set(v) = put("case", v)
+
     var showMusic: Boolean
         get() = bool("music", true)
         set(v) = put("music", v)

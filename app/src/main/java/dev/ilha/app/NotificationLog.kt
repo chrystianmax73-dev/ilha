@@ -35,6 +35,10 @@ object NotificationLog {
     @Synchronized
     fun addDuplicate(pkg: String) = push("${clock.format(Date())}  $pkg\n    ignorou: repetida (mesmo conteúdo há pouco)")
 
+    /** A line that is not about a notification, such as what the Bluetooth scan heard. Facts only, no personal data. */
+    @Synchronized
+    fun addNote(text: String) = push("${clock.format(Date())}  $text")
+
     @Synchronized
     fun dump(): String = if (entries.isEmpty()) "Nada ainda. As notificações novas aparecem aqui." else entries.joinToString("\n")
 

@@ -491,6 +491,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         expandedColumn.setPadding(pad, dp(placement.cameraHeightDp + 4f).toInt(), pad, dp(12f).toInt())
 
         if (c.kind == ActivityKind.CHARGING) { buildCharging(c); return }
+        if (hasCaseScene(c)) { buildCaseScene(c); return }
 
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -614,6 +615,42 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         listener.onTypingChanged(false)
     }
 
+    /** The earbuds scene needs at least one battery figure from the AirPods' own signal. */
+    private fun hasCaseScene(c: IslandContent): Boolean {
+        val a = c.audio ?: return false
+        return c.kind == ActivityKind.AUDIO && a.type == AudioType.BUDS && (a.left != null || a.right != null || a.caseLevel != null)
+    }
+
+    private fun fadeIn(v: View, delayMs: Long) {
+        v.alpha = 0f
+        v.animate().alpha(1f).setStartDelay(delayMs).setDuration(450).start()
+    }
+
+    /** The case opens at the left; the batteries of the two earbuds and the case fill in at the right. */
+    private fun buildCaseScene(c: IslandContent) {
+        val a = c.audio ?: return
+        val title = label(c.title, 15f, textPrimary, bold = true).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        fadeIn(title, 300)
+        expandedColumn.addView(title, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(CaseView(context, night), LinearLayout.LayoutParams(dp(76f).toInt(), dp(74f).toInt()))
+        val rings = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        listOf("Esq." to a.left, "Dir." to a.right, "Estojo" to a.caseLevel).forEach { (name, level) ->
+            if (level == null) return@forEach
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(RingView(context, level, tileColour, textPrimary, animateDelay = 1050), LinearLayout.LayoutParams(dp(38f).toInt(), dp(38f).toInt()))
+                addView(label(name, 10f, textSecondary).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            }
+            fadeIn(cell, 1100)
+            rings.addView(cell, LinearLayout.LayoutParams(dp(54f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        row.addView(rings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f).toInt() })
+    }
+
     /** "Carregando" over a big percentage on the left; the battery filling on the right. */
     private fun buildCharging(c: IslandContent) {
         val level = c.level ?: 0
@@ -720,6 +757,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         }
         ActivityKind.CALL -> 70f
         ActivityKind.CHARGING -> 74f
+        ActivityKind.AUDIO -> if (hasCaseScene(c)) 138f else 60f
         else -> 60f
     }
 

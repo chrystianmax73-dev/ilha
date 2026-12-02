@@ -55,6 +55,10 @@ class MainActivity : Activity() {
             permission(c, "Atender chamadas (plano B do botão Atender)", { checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED }) {
                 requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 1)
             }
+            permission(c, "Bluetooth: escutar o estojo dos AirPods",
+                { Build.VERSION.SDK_INT < Build.VERSION_CODES.S || checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED }) {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT), 3)
+            }
             permission(c, "Dispositivos próximos (nome dos fones e do carro, bateria)",
                 { Build.VERSION.SDK_INT < Build.VERSION_CODES.S || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED }) {
                 requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
@@ -82,6 +86,11 @@ class MainActivity : Activity() {
             note(c, "Desligado, só as mensagens passam pela ilha. Ligado, quase toda notificação nova aparece, com o ícone do app.")
             toggle(c, "Aviso ao ligar o carregador", prefs.showCharging) { prefs.showCharging = it }
             toggle(c, "Aviso de fones e carro conectando", prefs.showAudio) { prefs.showAudio = it }
+            toggle(c, "Estojo dos AirPods abrindo (usa Bluetooth com a tela ligada)", prefs.detectCase) {
+                prefs.detectCase = it
+                CallListenerService.instance?.updateCaseListening()
+            }
+            note(c, "Escuta o sinal que os AirPods emitem ao abrir o estojo e mostra a bateria dos fones e do estojo. Só com a tela ligada, e só procura esse sinal.")
             toggle(c, "Mostrar o texto da mensagem (privacidade: desligado)", prefs.showMessageText) { prefs.showMessageText = it }
             note(c, "Desligado, a ilha mostra só o ícone do app e o nome de quem escreveu. Segure a ilha para expandir.")
             toggle(c, "Ocultar a notificação original da mensagem", prefs.hideOriginalMessage) { prefs.hideOriginalMessage = it }
@@ -180,6 +189,13 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             addView(column)
         })
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // Start listening for the case right away if Bluetooth was just allowed.
+        CallListenerService.instance?.updateCaseListening()
+        refreshers.forEach { it() }
     }
 
     override fun onResume() {

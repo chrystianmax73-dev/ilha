@@ -9,6 +9,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.os.BundleCompat
 import dev.ilha.core.ActivityKind
+import dev.ilha.core.CaseEvent
 import dev.ilha.core.CallActions
 import dev.ilha.core.CallRole
 import dev.ilha.core.NotifDecision
@@ -31,6 +32,7 @@ class CallListenerService : NotificationListenerService() {
     private var battery: BatteryMonitor? = null
     private var audio: AudioMonitor? = null
     private var lastBuds: IslandContent? = null
+    private var proximity: ProximityMonitor? = null
     private val gate = RateGate()
     private val counts = HashMap<String, Pair<Int, Long>>()
     private val idByKey = HashMap<String, String>()
@@ -69,6 +71,10 @@ class CallListenerService : NotificationListenerService() {
             }
         }.also { it.start() }
 
+        proximity = ProximityMonitor(this) { e -> if (prefs.showAudio && prefs.detectCase) onCase(c, e) }
+            .also { if (prefs.detectCase) it.start() }
+        instance = this
+
         // A call may already be ringing when the listener starts.
         // Only calls: messages already sitting in the shade are old news and would flood the island.
         runCatching { activeNotifications?.forEach { handle(it, initial = true) } }
@@ -78,6 +84,8 @@ class CallListenerService : NotificationListenerService() {
         media?.stop(); media = null
         battery?.stop(); battery = null
         audio?.stop(); audio = null
+        proximity?.stop(); proximity = null
+        instance = null
         controller?.shutdown(); controller = null
         IslandController.instance = null
         // Android (and phone makers' battery savers) can drop a notification reader. Without this it stays
@@ -123,10 +131,16 @@ class CallListenerService : NotificationListenerService() {
     private fun onAudio(c: IslandController, e: AudioMonitor.Event) {
         val name = e.name
         val content = when {
-            e.kind == AudioMonitor.Kind.BUDS && e.connected -> IslandContent(
-                AUDIO_ID, ActivityKind.AUDIO, name ?: getString(R.string.buds_title), getString(R.string.buds_connected),
-                audio = AudioInfo(AudioType.BUDS, e.level), collapseAfterMs = 3_500L,
-            ).also { lastBuds = it }
+            e.kind == AudioMonitor.Kind.BUDS && e.connected -> {
+                // If the case was heard a moment ago, the batteries of both earbuds and the case are known too.
+                val beacon = proximity?.recentBeacon()
+                IslandContent(
+                    AUDIO_ID, ActivityKind.AUDIO, name ?: getString(R.string.buds_title), getString(R.string.buds_connected),
+                    audio = AudioInfo(AudioType.BUDS, e.level ?: listOfNotNull(beacon?.left, beacon?.right).minOrNull(),
+                        beacon?.left, beacon?.right, beacon?.case),
+                    collapseAfterMs = if (beacon != null) 5_000L else 3_500L,
+                ).also { lastBuds = it }
+            }
             e.kind == AudioMonitor.Kind.BUDS -> IslandContent(
                 AUDIO_ID, ActivityKind.AUDIO, getString(R.string.buds_off), getString(R.string.buds_off_sub), audio = AudioInfo(AudioType.BUDS_OFF),
             ).also { lastBuds = null }
@@ -162,6 +176,28 @@ class CallListenerService : NotificationListenerService() {
             return intent to inputs.toTypedArray()
         }
         return null
+    }
+
+    /** The AirPods case was opened (or its battery changed): show the case, the earbuds and their batteries. */
+    private fun onCase(c: IslandController, e: CaseEvent) {
+        val b = when (e) { is CaseEvent.Opened -> e.beacon; is CaseEvent.Updated -> e.beacon }
+        val content = IslandContent(
+            AUDIO_ID, ActivityKind.AUDIO, getString(R.string.case_open), b.model.label,
+            audio = AudioInfo(AudioType.BUDS, listOfNotNull(b.left, b.right).minOrNull(), b.left, b.right, b.case),
+            collapseAfterMs = 5_000L,
+        )
+        lastBuds = content
+        when (e) {
+            is CaseEvent.Opened -> { c.remove(AUDIO_ID); c.post(content, defaultExpanded = true, ttlMs = 7_000L) }
+            // A battery that changed while the pill is up only updates the numbers.
+            is CaseEvent.Updated -> if (c.contains(AUDIO_ID)) c.post(content, defaultExpanded = true)
+        }
+    }
+
+    /** Called from the settings screen after a permission or switch changed. */
+    fun updateCaseListening() {
+        val p = proximity ?: return
+        if (prefs.detectCase) { p.start(); p.restart() } else p.stop()
     }
 
     private fun callContent(sbn: StatusBarNotification): IslandContent? {
@@ -249,14 +285,18 @@ class CallListenerService : NotificationListenerService() {
         if (prefs.hideOriginalMessage) { cancelledByUs.add(sbn.key); cancelNotification(sbn.key) }
     }
 
-    private companion object {
-        const val AUDIO_ID = "audio"
-        const val COUNT_WINDOW_MS = 90_000L
+    companion object {
+        /** The running service, so the settings screen can tell it that a permission was granted. */
+        @Volatile
+        var instance: CallListenerService? = null
+
+        private const val AUDIO_ID = "audio"
+        private const val COUNT_WINDOW_MS = 90_000L
 
         // String values of the system call template extras, written out so they work on Android 10.
-        const val EXTRA_CALL_TYPE = "android.callType"
-        const val EXTRA_ANSWER_INTENT = "android.answerIntent"
-        const val EXTRA_DECLINE_INTENT = "android.declineIntent"
-        const val EXTRA_HANGUP_INTENT = "android.hangUpIntent"
+        private const val EXTRA_CALL_TYPE = "android.callType"
+        private const val EXTRA_ANSWER_INTENT = "android.answerIntent"
+        private const val EXTRA_DECLINE_INTENT = "android.declineIntent"
+        private const val EXTRA_HANGUP_INTENT = "android.hangUpIntent"
     }
 }
