@@ -298,7 +298,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     // A swipe may start on a button, so the pill takes the gesture over once it is clearly sideways.
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false }
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false; NotificationLog.addNote("toque: a pílula recebeu (${content?.kind})") }
             MotionEvent.ACTION_MOVE -> if (!swiped && (isHorizontalSwipe(e) || isVerticalSwipe(e))) return true
         }
         return super.onInterceptTouchEvent(e)
@@ -321,6 +321,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
                 val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
                 super.onTouchEvent(cancel)
                 cancel.recycle()
+                NotificationLog.addNote("arrasto vertical")
                 // Down opens the pill, up closes it, like pulling the island.
                 val c = content
                 if (c != null && c.kind != ActivityKind.GUIDE) {
@@ -424,6 +425,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     private fun onTap() {
         val c = content ?: return
+        NotificationLog.addNote("toque curto em ${c.kind}, aberta=$expanded")
         if (c.kind == ActivityKind.GUIDE) return
         // A message opens its app straight away. Music is paused and played by a quick touch (holding opens it).
         // Everything else opens up first.

@@ -545,6 +545,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
         val now = System.currentTimeMillis()
         val ranked = Presenter.rank(entries.values.map { it.item }, now)
         val next = Presenter.neighbour(ranked, shownId, direction)
+        NotificationLog.addNote("arrasto lateral: ${ranked.size} atividade(s) na fila")
         if (next == null) { view?.nudge(direction); return }
         manualId = next.id
         manualAt = now
