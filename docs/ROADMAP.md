@@ -94,3 +94,4 @@ Ainda **não** construído no app.
 - Mensagem: toque curto expande (segundo toque abre o app); toque longo expande e já abre o teclado para responder.
 - Nome do remetente voltou ao lado do ícone na pílula compacta de mensagem (cortado pelo limite de largura).
 - Mensagens saem da pílula no tempo configurado mas ficam 5 min na fila: arrastar para os lados na música as traz de volta.
+- Música: 'nada tocando' só vale depois de 0,8 s (evita fechar e reabrir a janela a cada troca de faixa do YouTube Music).
