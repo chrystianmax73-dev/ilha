@@ -289,11 +289,17 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         return Math.abs(dx) > dp(36f) && Math.abs(dx) > 1.5f * Math.abs(dy)
     }
 
+    private fun isVerticalSwipe(e: MotionEvent): Boolean {
+        val dx = e.x - downX
+        val dy = e.y - downY
+        return Math.abs(dy) > dp(24f) && Math.abs(dy) > 1.5f * Math.abs(dx)
+    }
+
     // A swipe may start on a button, so the pill takes the gesture over once it is clearly sideways.
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false }
-            MotionEvent.ACTION_MOVE -> if (!swiped && isHorizontalSwipe(e)) return true
+            MotionEvent.ACTION_MOVE -> if (!swiped && (isHorizontalSwipe(e) || isVerticalSwipe(e))) return true
         }
         return super.onInterceptTouchEvent(e)
     }
@@ -309,6 +315,18 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
                 super.onTouchEvent(cancel)
                 cancel.recycle()
                 listener.onSwipe(if (e.x < downX) 1 else -1)
+                return true
+            } else if (!swiped && isVerticalSwipe(e)) {
+                swiped = true
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(cancel)
+                cancel.recycle()
+                // Down opens the pill, up closes it, like pulling the island.
+                val c = content
+                if (c != null && c.kind != ActivityKind.GUIDE) {
+                    val open = e.y > downY
+                    if (open != expanded) setExpanded(open)
+                }
                 return true
             }
         }
@@ -411,9 +429,6 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         // Everything else opens up first.
         if (c.kind == ActivityKind.MESSAGE && c.open != null) {
             listener.onAction(Action.OPEN)
-        } else if (c.kind == ActivityKind.MUSIC && !expanded && c.media?.playPause != null) {
-            if (appearance.haptics) haptic()
-            listener.onAction(Action.PLAY_PAUSE)
         } else if (!expanded) {
             setExpanded(true)
         } else if (c.open != null) {
@@ -431,6 +446,12 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun onLongPress() {
         val c = content ?: return
         if (c.kind == ActivityKind.GUIDE) return
+        // Music: a long press on the small pill plays or pauses, since a tap opens it.
+        if (c.kind == ActivityKind.MUSIC && !expanded && c.media?.playPause != null) {
+            if (appearance.haptics) haptic()
+            listener.onAction(Action.PLAY_PAUSE)
+            return
+        }
         setExpanded(!expanded)
     }
 
