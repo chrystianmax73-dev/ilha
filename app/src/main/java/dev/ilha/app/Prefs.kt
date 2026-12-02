@@ -42,6 +42,27 @@ class Prefs(context: Context) {
         get() = sp.getString("ignored_notif", "").orEmpty()
         set(v) = sp.edit().putString("ignored_notif", v).apply()
 
+    var quickReplies: Boolean
+        get() = bool("quick", true)
+        set(v) = put("quick", v)
+
+    var typedReply: Boolean
+        get() = bool("typed", true)
+        set(v) = put("typed", v)
+
+    var reply1: String
+        get() = sp.getString("r1", "Já respondo").orEmpty()
+        set(v) = sp.edit().putString("r1", v).apply()
+    var reply2: String
+        get() = sp.getString("r2", "Ok").orEmpty()
+        set(v) = sp.edit().putString("r2", v).apply()
+    var reply3: String
+        get() = sp.getString("r3", "Estou ocupado").orEmpty()
+        set(v) = sp.edit().putString("r3", v).apply()
+
+    /** The ready-made answers, without the blank ones. */
+    fun replies(): List<String> = listOf(reply1, reply2, reply3).map { it.trim() }.filter { it.isNotEmpty() }
+
     var showMusic: Boolean
         get() = bool("music", true)
         set(v) = put("music", v)

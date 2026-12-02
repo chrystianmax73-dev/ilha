@@ -11,7 +11,14 @@ import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
+import android.text.InputType
 import android.text.TextPaint
+import android.text.TextWatcher
+import android.text.Editable
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -47,6 +54,12 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         fun onAction(action: Action)
         /** The user swiped along the pill. [direction] is 1 for the next activity and -1 for the previous. */
         fun onSwipe(direction: Int)
+        /** Send [text] as the answer to the message on the pill. */
+        fun onReply(text: String)
+        /** The user began or stopped typing. The window must take focus for the keyboard to open. */
+        fun onTypingChanged(active: Boolean)
+        /** A key was pressed: the pill must not time out while the user is still typing. */
+        fun onTypingActivity()
         fun onExpandedChanged(expanded: Boolean)
     }
 
@@ -114,6 +127,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
 
         val same = content?.id == next.id
+        if (typingActive && (!same || next.reply == null)) endTyping()
         // Another activity taking the pill that is already here: slide, do not start over from the camera.
         val swap = !same && swapDir != 0 && hadContent
         content = next
@@ -129,7 +143,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         compactW = placement.cameraWidthDp + 2 * slot
         compactH = placement.cameraHeightDp
         expandedW = Geometry.expandedWidth(appearance.expandedWidthDp, screenWidthDp)
-        expandedH = placement.cameraHeightDp + bodyHeight(next.kind)
+        expandedH = placement.cameraHeightDp + bodyHeight(next)
 
         buildCompact(next, slot)
         buildExpanded(next)
@@ -150,6 +164,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
      */
     fun animateOut(onEnd: () -> Unit) {
         if (leaving != null) return
+        endTyping()
         val r = Runnable { leaving = null; outAnimator = null; onEnd() }
         leaving = r
         widthSpring.cancel(); heightSpring.cancel()
@@ -224,6 +239,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> { endTyping(); return false }
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (!swiped && isHorizontalSwipe(e)) {
                 swiped = true
@@ -353,6 +369,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun setExpanded(value: Boolean) {
+        if (!value) endTyping()
         expanded = value
         applyState(animate = true, entrance = false)
         listener.onExpandedChanged(value)
@@ -464,6 +481,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     // ---- expanded: space for the camera, then icon, texts and controls
 
     private fun buildExpanded(c: IslandContent) {
+        // A redraw while the user types must not eat what they typed.
+        val keepText = if (typingActive) replyField?.text?.toString() else null
+        replyField = null
         expandedColumn.removeAllViews()
         expandedColumn.layoutParams = (expandedColumn.layoutParams as LayoutParams).also { it.width = dp(expandedW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
@@ -480,13 +500,15 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
         val scale = appearance.textScalePercent / 100f
         val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(label(c.title, 16f * scale, textPrimary, bold = true))
-        if (!c.subtitle.isNullOrBlank()) {
-            texts.addView(label(c.subtitle, 13f * scale, textSecondary, lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1))
+        texts.addView(label(if (c.sent != null) context.getString(R.string.reply_sent) else c.title, 16f * scale, textPrimary, bold = true))
+        val sub = if (c.sent != null) c.sent else c.subtitle
+        if (!sub.isNullOrBlank()) {
+            texts.addView(label(sub, 13f * scale, textSecondary, lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1))
         }
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         controls(c).forEach { row.addView(it) }
         expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        if (c.reply != null && c.sent == null) addReplyUi(c.reply, keepText)
 
         // Music has four buttons, too many to share a row with the title. They get a row of their own.
         c.media?.let { m ->
@@ -499,6 +521,97 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             transport.addView(circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 40f) { listener.onAction(Action.NEXT) })
             expandedColumn.addView(transport, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f).toInt() })
         }
+    }
+
+    // ---- replying from the pill
+
+    private var replyField: EditText? = null
+    private var typingActive = false
+
+    private fun addReplyUi(reply: ReplyInfo, keepText: String?) {
+        if (reply.replies.isNotEmpty()) {
+            val chips = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            reply.replies.forEachIndexed { i, text ->
+                chips.addView(
+                    TextView(context).apply {
+                        this.text = text
+                        textSize = 11f
+                        setTextColor(textPrimary)
+                        setTypeface(typeface, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(6f).toInt(), dp(7f).toInt(), dp(6f).toInt(), dp(7f).toInt())
+                        this.background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(tileColour) }
+                        setOnClickListener { listener.onReply(text) }
+                    },
+                    // Longer answers get more room, so none of them is cut.
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, text.length.coerceAtLeast(4).toFloat())
+                        .apply { if (i > 0) marginStart = dp(6f).toInt() },
+                )
+            }
+            expandedColumn.addView(chips, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10f).toInt() })
+        }
+        if (!reply.typed) return
+
+        val field = EditText(context).apply {
+            hint = context.getString(R.string.reply_hint)
+            textSize = 12f
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            filters = arrayOf(InputFilter.LengthFilter(500))
+            this.background = GradientDrawable().apply { cornerRadius = dp(17f); setColor(tileColour) }
+            setPadding(dp(12f).toInt(), 0, dp(12f).toInt(), 0)
+            // The window cannot take the keyboard until it is allowed to take focus.
+            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) beginTyping(this); false }
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEND) { sendTyped(); true } else false
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = listener.onTypingActivity()
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            })
+        }
+        replyField = field
+        if (keepText != null) { field.setText(keepText); field.setSelection(keepText.length); post { field.requestFocus() } }
+
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(field, LinearLayout.LayoutParams(0, dp(34f).toInt(), 1f))
+        row.addView(
+            circle(R.drawable.ic_send, 0xFF0A84FF.toInt(), Color.WHITE, R.string.send, 32f) { sendTyped() },
+            LinearLayout.LayoutParams(dp(32f).toInt(), dp(32f).toInt()).apply { marginStart = dp(6f).toInt() },
+        )
+        expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = dp(8f).toInt() })
+    }
+
+    private fun sendTyped() {
+        val text = replyField?.text?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty()) listener.onReply(text)
+    }
+
+    private fun beginTyping(field: EditText) {
+        if (typingActive) return
+        typingActive = true
+        listener.onTypingChanged(true)
+        val imm = context.getSystemService(InputMethodManager::class.java)
+        // The window needs a moment to become focusable before the keyboard can attach to it.
+        postDelayed({ field.requestFocus(); imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }, 120)
+        postDelayed({ if (typingActive) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }, 450)
+    }
+
+    /** Closes the keyboard and gives the window back, so the app underneath works normally again. */
+    fun endTyping() {
+        if (!typingActive) return
+        typingActive = false
+        replyField?.clearFocus()
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+        listener.onTypingChanged(false)
     }
 
     /** "Carregando" over a big percentage on the left; the battery filling on the right. */
@@ -518,6 +631,14 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun bigIcon(c: IslandContent): View? {
+        if (c.sent != null) {
+            return ImageView(context).apply {
+                setImageResource(R.drawable.ic_check)
+                setColorFilter(GREEN, PorterDuff.Mode.SRC_IN)
+                scaleType = ImageView.ScaleType.CENTER
+                this.background = GradientDrawable().apply { cornerRadius = dp(22f); setColor(0x3330D158) }
+            }
+        }
         if (c.kind == ActivityKind.MESSAGE && c.appIcon != null) {
             return ImageView(context).apply {
                 setImageDrawable(c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon)
@@ -590,9 +711,13 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
-    private fun bodyHeight(kind: ActivityKind) = when (kind) {
+    private fun bodyHeight(c: IslandContent): Float = when (c.kind) {
         ActivityKind.MUSIC -> 108f
-        ActivityKind.MESSAGE -> 72f
+        ActivityKind.MESSAGE -> {
+            val r = c.reply
+            // The ready-made answers add a row, and the typing field adds another.
+            72f + if (r != null && c.sent == null) (if (r.replies.isNotEmpty()) 36f else 0f) + (if (r.typed) 44f else 0f) else 72f
+        }
         ActivityKind.CALL -> 70f
         ActivityKind.CHARGING -> 74f
         else -> 60f

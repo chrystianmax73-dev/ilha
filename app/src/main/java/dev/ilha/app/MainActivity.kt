@@ -110,6 +110,30 @@ class MainActivity : Activity() {
             })
         })
 
+        column.addView(card("Responder pela ilha") { c ->
+            note(c, "Segure uma mensagem para expandir. Os botões e o campo usam o botão \"Responder\" do próprio app da mensagem, e só aparecem se ele tiver um. Nunca em apps de banco.")
+            toggle(c, "Respostas rápidas", prefs.quickReplies) { prefs.quickReplies = it }
+            toggle(c, "Responder digitando", prefs.typedReply) { prefs.typedReply = it }
+            note(c, "Respostas rápidas (deixe em branco para não usar):")
+            listOf(
+                Triple(prefs.reply1, "Resposta 1") { v: String -> prefs.reply1 = v },
+                Triple(prefs.reply2, "Resposta 2") { v: String -> prefs.reply2 = v },
+                Triple(prefs.reply3, "Resposta 3") { v: String -> prefs.reply3 = v },
+            ).forEach { (value, hintText, save) ->
+                c.addView(EditText(this).apply {
+                    setText(value)
+                    hint = hintText
+                    maxLines = 1
+                    setTextColor(Color.WHITE); setHintTextColor(0xFF666670.toInt())
+                    addTextChangedListener(object : TextWatcher {
+                        override fun afterTextChanged(s: Editable?) { save(s?.toString().orEmpty()) }
+                        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, x: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, x: Int) = Unit
+                    })
+                })
+            }
+        })
+
         column.addView(card("3. Aparência") { c ->
             toggle(c, "Desfoque real do fundo (experimental)", prefs.realBlur) { prefs.realBlur = it; refresh() }
             note(c, "Só no Android 12 ou mais novo. Pode deixar os cantos quadrados; desligue se ficar estranho.")

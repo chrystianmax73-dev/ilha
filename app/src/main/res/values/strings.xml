@@ -16,4 +16,7 @@
     <string name="car_on_sub">Áudio pelo Bluetooth do carro</string>
     <string name="car_off">Carro desconectado</string>
     <string name="n_new_messages">%d novas mensagens</string>
+    <string name="reply_sent">Resposta enviada</string>
+    <string name="reply_hint">Responder…</string>
+    <string name="send">Enviar</string>
 </resources>

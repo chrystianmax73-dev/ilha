@@ -146,6 +146,24 @@ class CallListenerService : NotificationListenerService() {
         c.post(content, defaultExpanded = true, ttlMs = ttl)
     }
 
+    /**
+     * The app's own "Reply" button, if it has one: the intent to fire and the text field it reads.
+     * Some apps put it only in the watch version of the notification, so that is looked at too.
+     */
+    private fun findReply(n: Notification): Pair<PendingIntent, Array<android.app.RemoteInput>>? {
+        val actions = buildList {
+            n.actions?.let { addAll(it) }
+            addAll(Notification.WearableExtender(n).actions)
+        }
+        for (action in actions) {
+            val inputs = action.remoteInputs?.filter { it.allowFreeFormInput } ?: continue
+            if (inputs.isEmpty()) continue
+            val intent = action.actionIntent ?: continue
+            return intent to inputs.toTypedArray()
+        }
+        return null
+    }
+
     private fun callContent(sbn: StatusBarNotification): IslandContent? {
         val n = sbn.notification
         val extras = n.extras
@@ -218,7 +236,13 @@ class CallListenerService : NotificationListenerService() {
             appName = appName,
             count = count,
             open = n.contentIntent,
+            reply = reply,
         )
+        val reply = if (!prefs.hideOriginalMessage && (prefs.quickReplies || prefs.typedReply)) {
+            findReply(n)?.let { (intent, inputs) ->
+                ReplyInfo(intent, inputs, if (prefs.quickReplies) prefs.replies() else emptyList(), prefs.typedReply)
+            }
+        } else null
         // Compact first, like the prototype. Touch opens the app; press and hold opens the pill.
         c.post(content, defaultExpanded = false, ttlMs = prefs.screenTime * 1000L, refresh = true)
         // Optional: take the original banner away so it is not shown twice. Its removal must not end the island.

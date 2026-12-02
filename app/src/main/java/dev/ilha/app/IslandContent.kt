@@ -1,6 +1,7 @@
 package dev.ilha.app
 
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.graphics.drawable.Drawable
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.CallKind
@@ -26,9 +27,19 @@ data class IslandContent(
     val appName: String? = null,
     /** How many messages the sender has sent in a row. Over one, the pill shows a counter. */
     val count: Int = 1,
+    /** How to answer this message from the pill, when the app that sent it allows replying. */
+    val reply: ReplyInfo? = null,
+    /** Set once a reply was sent: the pill shows it for a moment and then goes. */
+    val sent: String? = null,
     /** The pill folds back to compact after this long, then leaves when its own time is up. */
     val collapseAfterMs: Long? = null,
 )
+
+/**
+ * The "Reply" button of a notification: the app's own intent plus the field it expects the text in.
+ * [replies] are the ready-made answers; [typed] says if the user may type one.
+ */
+class ReplyInfo(val action: PendingIntent, val inputs: Array<RemoteInput>, val replies: List<String>, val typed: Boolean)
 
 enum class AudioType { BUDS, BUDS_OFF, CAR, CAR_OFF }
 

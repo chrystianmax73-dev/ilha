@@ -2,8 +2,10 @@ package dev.ilha.app
 
 import android.Manifest
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -33,7 +35,7 @@ import dev.ilha.core.VisibilityPolicy
  * Otherwise it is removed from the WindowManager, so nothing is left on screen for another app to see.
  */
 class IslandController(private val context: Context) : IslandView.Listener {
-    private class Entry(val item: IslandItem, var content: IslandContent, val defaultExpanded: Boolean) {
+    private class Entry(var item: IslandItem, var content: IslandContent, val defaultExpanded: Boolean) {
         /** Set when the island should open or close on its own, for instance when a call starts ringing. */
         var expandNow: Boolean? = null
     }
@@ -58,6 +60,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private var manualAt = 0L
     private var pendingSwap = 0
     private var pendingKeep = false
+
+    /** The activity the user is typing a reply to. It stays put, and does not expire, while they type. */
+    private var typingId: String? = null
+    private val typingTimeout = Runnable { view?.endTyping() }
 
     private val poll = object : Runnable {
         override fun run() {
@@ -118,9 +124,11 @@ class IslandController(private val context: Context) : IslandView.Listener {
             ActivityKind.MESSAGE -> post(
                 IslandContent(
                     SIM_MSG, kind, "Mãe",
-                    if (prefs.showMessageText) "Chegando em 5 minutos, pode descer?" else context.getString(R.string.new_message),
+                    (if (prefs.showMessageText) "Chegando em 5 minutos, pode descer?" else context.getString(R.string.new_message)) + " · Ilha",
+                    appIcon = runCatching { context.packageManager.getApplicationIcon(context.packageName) }.getOrNull(),
+                    reply = if (prefs.quickReplies || prefs.typedReply) simulatedReply() else null,
                 ),
-                defaultExpanded = true, ttlMs = prefs.screenTime * 1000L,
+                defaultExpanded = false, ttlMs = prefs.screenTime * 1000L,
             )
             ActivityKind.CHARGING -> post(
                 IslandContent(SIM_CHARGE, kind, context.getString(R.string.charging), "54%", trailing = "54%", level = 54, collapseAfterMs = 3_000),
@@ -137,6 +145,14 @@ class IslandController(private val context: Context) : IslandView.Listener {
             ActivityKind.GUIDE -> setGuide(true)
         }
     }
+
+    /** A reply button that goes nowhere, so the reply part of the pill can be tried without a real message. */
+    private fun simulatedReply(): ReplyInfo = ReplyInfo(
+        PendingIntent.getBroadcast(context, 0, Intent("dev.ilha.app.NOOP").setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE),
+        arrayOf(RemoteInput.Builder("ilha_reply").build()),
+        if (prefs.quickReplies) prefs.replies() else emptyList(),
+        prefs.typedReply,
+    )
 
     fun simulateAudio(type: AudioType) {
         val c = context
@@ -162,10 +178,12 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private fun evaluate() {
         val now = System.currentTimeMillis()
         syncCallStates()
-        entries.values.removeAll { e -> e.item.expiresAt?.let { it <= now } == true }
+        entries.values.removeAll { e -> e.item.id != typingId && e.item.expiresAt?.let { it <= now } == true }
         if (manualId != null && !entries.containsKey(manualId)) manualId = null
         val ranked = Presenter.rank(entries.values.map { it.item }, now)
-        val picked = Presenter.choose(ranked, manualId, manualAt, now)
+        // A call is allowed to interrupt typing; nothing else is.
+        if (typingId != null && ranked.firstOrNull()?.kind == ActivityKind.CALL) view?.endTyping()
+        val picked = typingId?.let { id -> entries[id]?.item } ?: Presenter.choose(ranked, manualId, manualAt, now)
         val entry = picked?.let { entries[it.id] }
         if (entry == null) {
             // Nothing left to show: fold back into the camera.
@@ -254,6 +272,12 @@ class IslandController(private val context: Context) : IslandView.Listener {
             y = (p.topDp * d).toInt()
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "ilha"
+            // While the user types the window must take focus, or the keyboard will not open. A touch outside
+            // ends the typing, so the app underneath gets its focus back.
+            if (typingId != null) {
+                flags = (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            }
             // Experimental. The blur covers the whole window rectangle, so corners may look square.
             if (expandedNow && prefs.realBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && wm.isCrossWindowBlurEnabled) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
@@ -323,6 +347,47 @@ class IslandController(private val context: Context) : IslandView.Listener {
         evaluate()
     }
 
+    override fun onTypingChanged(active: Boolean) {
+        handler.removeCallbacks(typingTimeout)
+        if (active) {
+            val id = shownId ?: return
+            typingId = id
+            entries[id]?.let { it.item = it.item.copy(expiresAt = null) }
+            handler.postDelayed(typingTimeout, TYPING_IDLE_MS)
+        } else {
+            val id = typingId
+            typingId = null
+            // Not sent after all: give the pill a little more time, then it goes like any other.
+            if (id != null) entries[id]?.let { it.item = it.item.copy(expiresAt = System.currentTimeMillis() + TYPING_GRACE_MS) }
+        }
+        lastPlacement?.let { p -> view?.let { v -> runCatching { wm.updateViewLayout(v, params(p)) } } }
+    }
+
+    override fun onTypingActivity() {
+        if (typingId == null) return
+        handler.removeCallbacks(typingTimeout)
+        handler.postDelayed(typingTimeout, TYPING_IDLE_MS)
+    }
+
+    /** Sends [text] through the message app's own Reply button, as if typed in the notification. */
+    override fun onReply(text: String) {
+        val c = current() ?: return
+        val reply = c.reply ?: return
+        val ok = c.id.startsWith("sim-") || runCatching {
+            val intent = Intent()
+            val results = Bundle()
+            reply.inputs.forEach { results.putCharSequence(it.resultKey, text) }
+            RemoteInput.addResultsToIntent(reply.inputs, intent, results)
+            reply.action.send(context, 0, intent)
+        }.isSuccess
+        view?.endTyping()
+        if (!ok) { toast("Não foi possível responder por aqui."); return }
+        // Show what was sent for a moment, then let the pill go.
+        post(c.copy(reply = null, sent = text), defaultExpanded = true)
+        entries[c.id]?.expandNow = true
+        handler.postDelayed({ remove(c.id) }, REPLY_SHOWN_MS)
+    }
+
     override fun onAction(action: IslandView.Action) {
         val c = current() ?: return
         val simulated = c.id.startsWith("sim-")
@@ -382,5 +447,8 @@ class IslandController(private val context: Context) : IslandView.Listener {
         private const val SIM_MUSIC = "sim-music"
         private const val SIM_AUDIO = "sim-audio"
         private const val POLL_MS = 1_500L
+        private const val TYPING_IDLE_MS = 30_000L
+        private const val TYPING_GRACE_MS = 8_000L
+        private const val REPLY_SHOWN_MS = 1_700L
     }
 }
