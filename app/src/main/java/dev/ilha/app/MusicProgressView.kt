@@ -100,46 +100,32 @@ class MusicProgressView(context: Context, private val accent: Int, private val t
 
         val w = width.toFloat()
         val h = height.toFloat()
-        val bar = (4f * d) * (1f + 0.9f * thick)
-        val top = (h - bar) / 2f
-        val r = bar / 2f
-
-        paint(track)
-        rect.set(0f, top, w, top + bar)
-        canvas.drawRoundRect(rect, r, r, fill)
-
-        val fw = (w * frac).coerceAtLeast(if (frac > 0f) bar else 0f)
-        if (fw > 0f) {
-            if (gradient == null || gradientWidth != w) {
-                gradient = LinearGradient(0f, 0f, w, 0f, accent, lighten(accent), Shader.TileMode.CLAMP)
-                gradientWidth = w
-            }
-            fill.shader = gradient
-            fill.color = Color.WHITE
-            rect.set(0f, top, fw, top + bar)
-            canvas.drawRoundRect(rect, r, r, fill)
+        // Columns: the song as a row of bars of different heights. The ones already played take the cover's colour.
+        val colW = 3f * d * (1f + 0.25f * thick)
+        val gap = 2f * d
+        val n = ((w + gap) / (colW + gap)).toInt().coerceAtLeast(1)
+        val step = if (n > 1) (w - colW) / (n - 1) else 0f
+        val maxH = h * (0.82f + 0.18f * thick)
+        val minH = 4f * d
+        val playing = m.speed > 0f
+        for (i in 0 until n) {
+            // A fixed shape, so it reads like a waveform. The played ones breathe a little while it plays.
+            val base = 0.38f + 0.62f * Math.abs((Math.sin(i * 0.83) * 0.55 + Math.sin(i * 0.31 + 1.7) * 0.45).toFloat())
+            val live = if (playing && (i + 0.5f) / n <= frac) 1f + 0.12f * Math.sin(now / 260.0 + i * 0.7).toFloat() else 1f
+            val ch = (minH + (maxH - minH) * base * live).coerceAtMost(h)
+            val x = i * step
+            val played = (i + 0.5f) / n <= frac
             fill.shader = null
-
-            // A light that runs along the filled part while it plays.
-            if (m.speed > 0f) {
-                val band = (fw * 0.34f).coerceAtLeast(16f * d)
-                val t = (now % 1900L) / 1900f
-                val x = -band + t * (fw + band)
-                shine.shader = LinearGradient(x, 0f, x + band, 0f, intArrayOf(0x00FFFFFF, 0x99FFFFFF.toInt(), 0x00FFFFFF), null, Shader.TileMode.CLAMP)
-                canvas.save()
-                rect.set(0f, top, fw, top + bar)
-                canvas.clipRect(rect)
-                canvas.drawRoundRect(rect, r, r, shine)
-                canvas.restore()
-            }
+            fill.color = if (played) accent else track
+            rect.set(x, (h - ch) / 2f, x + colW, (h + ch) / 2f)
+            canvas.drawRoundRect(rect, colW / 2f, colW / 2f, fill)
         }
 
         // The knob appears when touched.
         if (thick > 0.02f) {
             knob.color = Color.WHITE
             knob.setShadowLayer(3f * d, 0f, 1f * d, 0x66000000)
-            val kr = 5.5f * d * thick
-            canvas.drawCircle(w * frac, h / 2f, kr, knob)
+            canvas.drawCircle(w * frac, h / 2f, 5.5f * d * thick, knob)
         }
     }
 

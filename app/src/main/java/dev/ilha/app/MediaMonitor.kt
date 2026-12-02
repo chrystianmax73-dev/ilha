@@ -66,6 +66,7 @@ class MediaMonitor(
             return
         }
         val art = meta.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: artFromUri(meta)
         val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
         onChange(
             IslandContent(
@@ -93,6 +94,23 @@ class MediaMonitor(
                 open = c.sessionActivity,
             ),
         )
+    }
+
+    // Spotify and others give the cover as an address, not a bitmap. Local content addresses only: no network.
+    private var uriKey: String? = null
+    private var uriBitmap: android.graphics.Bitmap? = null
+
+    private fun artFromUri(meta: MediaMetadata): android.graphics.Bitmap? {
+        val s = meta.getString(MediaMetadata.METADATA_KEY_ART_URI) ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI) ?: return null
+        if (s == uriKey) return uriBitmap
+        uriKey = s
+        uriBitmap = runCatching {
+            val u = android.net.Uri.parse(s)
+            if (u.scheme != "content" && u.scheme != "file") null
+            else context.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+        return uriBitmap
     }
 
     companion object {

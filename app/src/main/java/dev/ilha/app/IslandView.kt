@@ -132,17 +132,20 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val nightNow = isNight()
         val hadContent = content != null
         // The controller calls this every poll. Nothing to redo unless something changed.
-        if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
+        // A pill that was folding away and is wanted again must be redrawn: the fold left it small and see-through.
+        val restore = needsRestore
+        needsRestore = false
+        if (!restore && content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
 
         val prev = content
-        if (prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
+        if (!restore && prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
             onlySongStateChanged(prev, next)
         ) {
             content = next
             next.media?.let { applyMusicState(it, animate = true) }
             return
         }
-        if (prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
+        if (!restore && prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
             onlyLiveTextChanged(prev, next)
         ) {
             content = next
@@ -174,6 +177,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         buildCompact(next, slot)
         buildExpanded(next)
         applyState(animate = same || swap, entrance = !same && !swap)
+        if (restore) { compactRow.animate().cancel(); compactRow.alpha = if (expanded) 0f else 1f }
         if (swap) slideIn(swapDir)
         if (!same) {
             listener.onExpandedChanged(expanded)
@@ -217,7 +221,10 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         postDelayed(r, OUT_MS + 20)
     }
 
+    private var needsRestore = false
+
     fun cancelOut() {
+        if (leaving != null || outAnimator != null) needsRestore = true
         leaving?.let { removeCallbacks(it) }
         leaving = null
         outAnimator?.cancel()
@@ -447,13 +454,10 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             val w = maxOf(p.measureText(sample), p.measureText(c.compact.orEmpty())) / density
             return (w + 22f).coerceIn(base, slotLimit())
         }
+        // A message is only its icon in the compact pill: the name appears when it opens. Small, so it keeps clear
+        // of the status bar's icons. Room for the counter when there are several in a row.
         if (c.kind != ActivityKind.MESSAGE) return base
-        val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
-        val nameDp = paint.measureText(c.title) / density
-        // Both sides get the same room so the camera stays in the middle of the pill.
-        val badge = if (c.count > 1) 20f else 0f
-        // A long name is cut short with "…" rather than letting the pill run over the status bar's icons.
-        return (nameDp + 20f + badge).coerceIn(base, slotLimit())
+        return (if (c.count > 1) maxOf(base, 30f) else base).coerceAtMost(slotLimit())
     }
 
     private fun slotLimit() = Geometry.compactSlotLimit(placement.cameraWidthDp + 2 * CAMERA_GAP_DP, appearance.compactMaxWidthDp, appearance.compactSideMarginDp)
@@ -538,28 +542,19 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             layoutParams = LayoutParams(dp(7f).toInt(), dp(7f).toInt())
             this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
         }
-        // The sender's name, small and plain, right of the camera.
-        c.kind == ActivityKind.MESSAGE -> LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // Icon-only: just the counter, when several came in a row.
+        c.kind == ActivityKind.MESSAGE -> if (c.count > 1) TextView(context).apply {
+            text = c.count.toString()
+            textSize = 10f
+            setTextColor(0xFF1A1206.toInt())
+            setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            layoutParams = LayoutParams(slotPx - dp(16f).toInt(), LayoutParams.WRAP_CONTENT)
-            val room = slotPx - dp(16f).toInt() - (if (c.count > 1) dp(26f).toInt() else 0)
-            addView(label(c.title, 12f, Color.WHITE, bold = true).apply { maxWidth = room })
-            // How many in a row from the same sender.
-            if (c.count > 1) addView(
-                TextView(context).apply {
-                    text = c.count.toString()
-                    textSize = 10f
-                    setTextColor(0xFF1A1206.toInt())
-                    setTypeface(typeface, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    minWidth = dp(14f).toInt()
-                    setPadding(dp(4f).toInt(), 0, dp(4f).toInt(), 0)
-                    this.background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(0xFFFF7A59.toInt()) }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(14f).toInt()).apply { marginStart = dp(5f).toInt() },
-            )
-        }
+            minWidth = dp(14f).toInt()
+            setPadding(dp(4f).toInt(), 0, dp(4f).toInt(), 0)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(14f).toInt())
+            this.background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(0xFFFF7A59.toInt()) }
+        } else null
+
         c.kind == ActivityKind.AUDIO -> when (c.audio?.type) {
             AudioType.BUDS -> c.audio.level?.let { label("$it%", 11f, GREEN, bold = true) }
             AudioType.CAR -> label("Carro", 11f, Color.WHITE)

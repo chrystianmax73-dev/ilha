@@ -84,3 +84,9 @@ Ainda **não** construído no app.
 - **Barra de progresso da música**, três estilos (brilho, onda, colunas), todos com a cor da capa e um brilho de fundo tingido por ela. A altura das colunas é decorativa: o Android não entrega o som.
 - **Capa animada (Canvas do Spotify): não dá.** O Android só entrega uma imagem estática da capa. O movimento vem de efeitos feitos a partir dela.
 - **Ícones do sistema na barra de status:** a pílula com ícone e nome cobre os ícones de notificação do sistema (a Samsung os desenha acima da ilha e não dá para escondê-los). Medido no simulador: com 3 ícones e o chip de mídia, os ícones chegam a 156 dp do canto e a pílula começa em 126 dp (encosta 30 dp); só com o ícone ela começa em 164 dp (folga de 8 dp). Duas saídas, combináveis: limitar os ícones nas configurações do sistema e/ou o compacto só com o ícone, com o nome ao expandir.
+
+## Aprovado em 2026-12-02
+- Barra de progresso da música em **colunas** (cor da capa).
+- Pílula compacta de mensagem **só com o ícone** (nome aparece ao expandir; contador à direita).
+- Correção: pílula voltando após a animação de saída ficava vazia/transparente (música pausada ↔ bolha).
+- Capa via URI `content://`/`file://` quando o player não envia bitmap (sem rede).
