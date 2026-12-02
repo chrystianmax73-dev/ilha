@@ -57,3 +57,14 @@ Na ordem do roteiro, cada etapa com CI verde e APK assinado:
 5. **Tipos novos**, detectados pelo que a notificação mostra (relógio, barra de progresso, categoria de navegação, tempo de chegada), sem receita por app: timer e cronômetro, download e upload, navegação, pedido e corrida.
 
 Ainda não verificado em aparelho: tudo acima. O registro de diagnóstico (Diagnóstico → Ver registro das notificações) é a ferramenta para acertar o que não passar.
+
+## Em avaliação no protótipo (02/12/2026, depois do teste do usuário)
+
+Ainda **não** construído no app. Só será construído depois que o usuário aprovar o protótipo.
+
+- **Responder:** sem aviso de "Resposta enviada". Ao enviar, a ilha só fecha, suavemente.
+- **Configurações:** uma única opção, "Responder pela ilha (quando o app permitir)". A caixinha de resposta e os botões prontos aparecem sozinhos nos apps que permitem. Os textos das respostas continuam editáveis.
+- **Música, toque rápido:** toque rápido na ilha pausa e retoma; segurar expande.
+- **Música, expandida:** barra de progresso da faixa com tempo decorrido e restante (toque para mudar a posição), capa que "respira" enquanto toca e encolhe ao pausar, ícone de tocar e pausar que se transforma, e troca de faixa com deslize.
+- **Música, pausada:** a ilha fica fixa um tempo (8 s), depois vira um **botão redondo ao lado da pílula**, com a capa e um anel de progresso. Um toque nele retoma. Fica por 3 minutos (ajustável); segurar o botão o remove.
+  - No app isso será uma segunda janela de sobreposição, sujeita às mesmas regras de sumir na horizontal e sobre apps de banco.
