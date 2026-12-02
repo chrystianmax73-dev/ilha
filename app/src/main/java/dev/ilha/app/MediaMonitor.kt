@@ -55,10 +55,13 @@ class MediaMonitor(
 
     private fun publish() {
         val c = controller
-        val playing = c?.playbackState?.state == PlaybackState.STATE_PLAYING
+        val pb = c?.playbackState
+        val playing = pb?.state == PlaybackState.STATE_PLAYING
+        val paused = pb?.state == PlaybackState.STATE_PAUSED
         val meta = c?.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        if (c == null || !playing || title.isNullOrBlank()) {
+        // A stopped or empty player shows nothing. A paused one is kept, so the pause can be shown.
+        if (c == null || pb == null || (!playing && !paused) || title.isNullOrBlank()) {
             onChange(null)
             return
         }
@@ -71,11 +74,21 @@ class MediaMonitor(
                 title = title,
                 subtitle = artist,
                 icon = art?.let { BitmapDrawable(context.resources, it) },
+                accent = art?.let { CoverColor.of(it) },
+                artKey = art?.let { System.identityHashCode(it) },
                 media = MediaInfo(
-                    playing = true,
+                    playing = playing,
                     previous = { c.transportControls.skipToPrevious() },
-                    playPause = { c.transportControls.pause() },
+                    // Read at the moment of the touch, not when this was built: the state may have changed since.
+                    playPause = {
+                        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
+                    },
                     next = { c.transportControls.skipToNext() },
+                    seekTo = { ms -> c.transportControls.seekTo(ms) },
+                    positionMs = pb.position,
+                    reportedAtMs = pb.lastPositionUpdateTime,
+                    speed = if (playing) pb.playbackSpeed else 0f,
+                    durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION),
                 ),
                 open = c.sessionActivity,
             ),

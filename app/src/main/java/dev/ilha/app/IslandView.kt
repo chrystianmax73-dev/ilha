@@ -2,6 +2,9 @@ package dev.ilha.app
 
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
+import android.os.SystemClock
+import android.view.animation.OvershootInterpolator
+import dev.ilha.core.MusicTimeline
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.content.Context
 import android.content.res.Configuration
@@ -55,6 +58,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         fun onAction(action: Action)
         /** The user swiped along the pill. [direction] is 1 for the next activity and -1 for the previous. */
         fun onSwipe(direction: Int)
+        /** The user chose another place in the song, in milliseconds. */
+        fun onSeek(positionMs: Long)
         /** Send [text] as the answer to the message on the pill. */
         fun onReply(text: String)
         /** One of the app's own buttons on the pill (Pause, Stop), by its place in the list. */
@@ -130,6 +135,13 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
 
         val prev = content
+        if (prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
+            onlySongStateChanged(prev, next)
+        ) {
+            content = next
+            next.media?.let { applyMusicState(it, animate = true) }
+            return
+        }
         if (prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
             onlyLiveTextChanged(prev, next)
         ) {
@@ -305,6 +317,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     // ---- state
 
     private fun applyState(animate: Boolean, entrance: Boolean) {
+        updateBreath()
         val w = if (expanded) expandedW else compactW
         val h = if (expanded) expandedH else compactH
         val guide = content?.kind == ActivityKind.GUIDE
@@ -387,9 +400,13 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun onTap() {
         val c = content ?: return
         if (c.kind == ActivityKind.GUIDE) return
-        // A message opens its app straight away. Everything else opens up first.
+        // A message opens its app straight away. Music is paused and played by a quick touch (holding opens it).
+        // Everything else opens up first.
         if (c.kind == ActivityKind.MESSAGE && c.open != null) {
             listener.onAction(Action.OPEN)
+        } else if (c.kind == ActivityKind.MUSIC && !expanded && c.media?.playPause != null) {
+            if (appearance.haptics) haptic()
+            listener.onAction(Action.PLAY_PAUSE)
         } else if (!expanded) {
             setExpanded(true)
         } else if (c.open != null) {
@@ -443,6 +460,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     private fun buildCompact(c: IslandContent, slotDp: Float) {
         liveCompactText = null
+        musicEq = null; musicPauseMark = null; musicArtSmall = null
         compactRow.removeAllViews()
         compactRow.layoutParams = (compactRow.layoutParams as LayoutParams).also { it.width = dp(compactW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
@@ -492,6 +510,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
         setImageDrawable(appIcon(c))
         layoutParams = LayoutParams(size, size)
+        if (c.kind == ActivityKind.MUSIC) { musicArtSmall = this; alpha = if (c.media?.playing != false) 1f else 0.55f }
         if (c.kind == ActivityKind.MUSIC || ((c.kind == ActivityKind.MESSAGE || isLive(c.kind)) && c.appIcon != null)) {
             clipToOutline = true
             outlineProvider = roundOutline(dp(4f))
@@ -499,7 +518,21 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun trailing(c: IslandContent, slotPx: Int): View? = when {
-        c.kind == ActivityKind.MUSIC -> EqualizerView(context).also { it.layoutParams = LayoutParams(dp(14f).toInt(), dp(12f).toInt()) }
+        c.kind == ActivityKind.MUSIC -> FrameLayout(context).also { box ->
+            box.layoutParams = LayoutParams(dp(14f).toInt(), dp(12f).toInt())
+            val eq = EqualizerView(context)
+            val pauseMark = ImageView(context).apply {
+                setImageResource(R.drawable.ic_pause_small)
+                setColorFilter(0xFFFFC24A.toInt(), PorterDuff.Mode.SRC_IN)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            box.addView(eq, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            box.addView(pauseMark, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            musicEq = eq; musicPauseMark = pauseMark
+            val playing = c.media?.playing != false
+            eq.visibility = if (playing) VISIBLE else GONE
+            pauseMark.visibility = if (playing) GONE else VISIBLE
+        }
         isLive(c.kind) -> label(c.compact.orEmpty(), 11f, Color.WHITE, bold = true).also { liveCompactText = it }
         c.kind == ActivityKind.CALL -> View(context).apply {
             layoutParams = LayoutParams(dp(7f).toInt(), dp(7f).toInt())
@@ -544,6 +577,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         replyField = null
         liveSubtitle = null
         liveProgress = null
+        musicBreath?.cancel(); musicBreath = null
+        musicArt = null; musicProgress = null; musicIcoPause = null; musicIcoPlay = null
         expandedColumn.removeAllViews()
         expandedColumn.layoutParams = (expandedColumn.layoutParams as LayoutParams).also { it.width = dp(expandedW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
@@ -552,6 +587,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
         if (c.kind == ActivityKind.CHARGING) { buildCharging(c); return }
         if (hasCaseScene(c)) { buildCaseScene(c); return }
+        if (c.kind == ActivityKind.MUSIC && c.media != null) { buildMusic(c); return }
 
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -587,6 +623,118 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             ) { listener.onAction(Action.PLAY_PAUSE) })
             transport.addView(circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 40f) { listener.onAction(Action.NEXT) })
             expandedColumn.addView(transport, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f).toInt() })
+        }
+    }
+
+    // ---- music: cover, progress bar, controls, and what happens when it pauses
+
+    private var musicEq: View? = null
+    private var musicPauseMark: ImageView? = null
+    private var musicArtSmall: ImageView? = null
+    private var musicArt: ImageView? = null
+    private var musicProgress: MusicProgressView? = null
+    private var musicIcoPause: ImageView? = null
+    private var musicIcoPlay: ImageView? = null
+    private var musicBreath: ValueAnimator? = null
+
+    /** Same song, same cover: only play or pause, or the position, changed. Nothing needs to be rebuilt. */
+    private fun onlySongStateChanged(old: IslandContent, next: IslandContent) =
+        next.kind == ActivityKind.MUSIC && old.kind == ActivityKind.MUSIC && old.id == next.id &&
+            old.media != null && next.media != null && old.title == next.title && old.subtitle == next.subtitle &&
+            old.artKey == next.artKey && musicArt != null
+
+    private fun buildMusic(c: IslandContent) {
+        val m = c.media ?: return
+        val accent = c.accent ?: 0xFFFF7A59.toInt()
+        val scale = appearance.textScalePercent / 100f
+
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val art = ImageView(context).apply {
+            setImageDrawable(c.icon?.constantState?.newDrawable()?.mutate() ?: c.appIcon?.constantState?.newDrawable()?.mutate())
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            this.background = GradientDrawable().apply { cornerRadius = dp(10f); setColor(tileColour) }
+            clipToOutline = true
+            outlineProvider = roundOutline(dp(10f))
+        }
+        musicArt = art
+        row.addView(art, LinearLayout.LayoutParams(dp(44f).toInt(), dp(44f).toInt()).apply { marginEnd = dp(12f).toInt() })
+        val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(c.title, 16f * scale, textPrimary, bold = true))
+        if (!c.subtitle.isNullOrBlank()) texts.addView(label(c.subtitle, 13f * scale, textSecondary))
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(circle(android.R.drawable.stat_sys_speakerphone, 0, textSecondary, R.string.output, 36f) { listener.onAction(Action.OUTPUT) })
+        expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val elapsed = label("0:00", 10f, textSecondary)
+        val remaining = label("-0:00", 10f, textSecondary)
+        val bar = MusicProgressView(context, accent, tileColour).apply {
+            media = m
+            onSeek = { fraction -> if (m.durationMs > 0) listener.onSeek((fraction * m.durationMs).toLong()) }
+            onTime = { pos, total ->
+                elapsed.text = MusicTimeline.clock(pos)
+                remaining.text = if (total > 0) "-" + MusicTimeline.clock(total - pos) else ""
+            }
+        }
+        musicProgress = bar
+        expandedColumn.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(16f).toInt()).apply { topMargin = dp(8f).toInt() })
+        val times = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        times.addView(elapsed, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        times.addView(remaining)
+        expandedColumn.addView(times, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // previous, play or pause (the two marks swap with a turn), next
+        val transport = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        transport.addView(circle(android.R.drawable.ic_media_previous, 0, textPrimary, 0, 40f) { listener.onAction(Action.PREVIOUS) })
+        val pp = FrameLayout(context).apply {
+            this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(tileColour) }
+            setOnClickListener { listener.onAction(Action.PLAY_PAUSE) }
+        }
+        val pause = ImageView(context).apply { setImageResource(android.R.drawable.ic_media_pause); setColorFilter(textPrimary, PorterDuff.Mode.SRC_IN); scaleType = ImageView.ScaleType.CENTER }
+        val play = ImageView(context).apply { setImageResource(android.R.drawable.ic_media_play); setColorFilter(textPrimary, PorterDuff.Mode.SRC_IN); scaleType = ImageView.ScaleType.CENTER }
+        pp.addView(pause, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pp.addView(play, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        musicIcoPause = pause; musicIcoPlay = play
+        transport.addView(pp, LinearLayout.LayoutParams(dp(46f).toInt(), dp(46f).toInt()).apply { marginStart = dp(14f).toInt(); marginEnd = dp(14f).toInt() })
+        transport.addView(circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 40f) { listener.onAction(Action.NEXT) })
+        expandedColumn.addView(transport, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f).toInt() })
+
+        applyMusicState(m, animate = false)
+    }
+
+    /** Play and pause: the mark turns, the cover shrinks and dims, the breathing stops. Everything eases. */
+    private fun applyMusicState(m: MediaInfo, animate: Boolean) {
+        val playing = m.playing
+        val ms = if (animate) 320L else 0L
+        musicProgress?.media = m
+        musicEq?.visibility = if (playing) VISIBLE else GONE
+        musicPauseMark?.visibility = if (playing) GONE else VISIBLE
+        musicArtSmall?.animate()?.alpha(if (playing) 1f else 0.55f)?.setDuration(ms)?.start()
+        musicIcoPause?.animate()?.alpha(if (playing) 1f else 0f)?.scaleX(if (playing) 1f else .3f)?.scaleY(if (playing) 1f else .3f)
+            ?.rotation(if (playing) 0f else 60f)?.setDuration(ms)?.setInterpolator(OvershootInterpolator(1.6f))?.start()
+        musicIcoPlay?.animate()?.alpha(if (playing) 0f else 1f)?.scaleX(if (playing) .3f else 1f)?.scaleY(if (playing) .3f else 1f)
+            ?.rotation(if (playing) -60f else 0f)?.setDuration(ms)?.setInterpolator(OvershootInterpolator(1.6f))?.start()
+        musicArt?.animate()?.alpha(if (playing) 1f else 0.78f)?.setDuration(ms)?.start()
+        updateBreath()
+    }
+
+    /** The cover breathes while the song plays and the pill is open. Paused, it settles smaller. */
+    private fun updateBreath() {
+        val art = musicArt ?: return
+        val playing = content?.media?.playing == true
+        if (playing && expanded) {
+            if (musicBreath?.isRunning == true) return
+            musicBreath = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 900
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                addUpdateListener { v -> val s = 1f + 0.05f * (v.animatedValue as Float); art.scaleX = s; art.scaleY = s }
+                start()
+            }
+        } else {
+            musicBreath?.cancel()
+            musicBreath = null
+            val rest = if (playing) 1f else 0.9f
+            art.animate().scaleX(rest).scaleY(rest).setDuration(300).setInterpolator(OvershootInterpolator(1.6f)).start()
         }
     }
 
@@ -840,7 +988,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun bodyHeight(c: IslandContent): Float = when (c.kind) {
-        ActivityKind.MUSIC -> 108f
+        ActivityKind.MUSIC -> 140f
         ActivityKind.MESSAGE -> {
             val r = c.reply
             // The ready-made answers add a row, and the typing field adds another.

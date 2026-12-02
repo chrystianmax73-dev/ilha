@@ -121,11 +121,16 @@ class MainActivity : Activity() {
             })
         })
 
+        column.addView(card("Música") { c ->
+            toggle(c, "Botão para retomar ao pausar", prefs.resumeButton) { prefs.resumeButton = it }
+            slider(c, "O botão fica por", 1, 10, { prefs.resumeButtonMinutes }, { prefs.resumeButtonMinutes = it }, " min")
+            note(c, "Toque rápido na ilha pausa e retoma. Segure para expandir e ver a barra da faixa. Ao pausar, a ilha fica um instante e vira um botão redondo ao lado, para retomar com um toque. Segurar o botão o remove.")
+        })
+
         column.addView(card("Responder pela ilha") { c ->
-            note(c, "Segure uma mensagem para expandir. Os botões e o campo usam o botão \"Responder\" do próprio app da mensagem, e só aparecem se ele tiver um. Nunca em apps de banco.")
-            toggle(c, "Respostas rápidas", prefs.quickReplies) { prefs.quickReplies = it }
-            toggle(c, "Responder digitando", prefs.typedReply) { prefs.typedReply = it }
-            note(c, "Respostas rápidas (deixe em branco para não usar):")
+            toggle(c, "Responder pela ilha (quando o app permitir)", prefs.replyFromIsland) { prefs.replyFromIsland = it }
+            note(c, "Segure uma mensagem para expandir: aparecem as respostas prontas e uma caixinha para digitar. Funciona nos apps que oferecem responder pela notificação, e nunca em apps de banco. Com \"ocultar a notificação original\" ligado, a resposta fica desligada.")
+            note(c, "Respostas prontas (deixe em branco para não usar):")
             listOf(
                 Triple(prefs.reply1, "Resposta 1") { v: String -> prefs.reply1 = v },
                 Triple(prefs.reply2, "Resposta 2") { v: String -> prefs.reply2 = v },
@@ -167,7 +172,8 @@ class MainActivity : Activity() {
             slider(c, "Deslocamento horizontal", -40, 40, { prefs.camOffsetX }, { prefs.camOffsetX = it }, " dp")
         })
 
-        column.addView(card("Diagnóstico") { c ->
+        if (prefs.developerMode) column.addView(card("Diagnóstico (modo desenvolvedor)") { c ->
+            toggle(c, "Modo desenvolvedor", true) { if (!it) { prefs.developerMode = false; recreate() } }
             note(c, "Mostra as últimas notificações que a ilha viu e por que cada uma passou ou não. Só guarda o nome do app e a categoria, nunca o texto. Se uma notificação não aparecer, abra isto e me mande a cópia.")
             c.addView(Button(this).apply {
                 text = "Ver registro das notificações"
@@ -229,7 +235,14 @@ class MainActivity : Activity() {
         })
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label("Ilha", 30f, Color.WHITE, bold = true))
+            addView(label("Ilha", 30f, Color.WHITE, bold = true).apply {
+                var taps = 0
+                setOnClickListener {
+                    if (prefs.developerMode) return@setOnClickListener
+                    taps++
+                    if (taps >= 7) { prefs.developerMode = true; toast("Modo desenvolvedor ativado"); recreate() }
+                }
+            })
             addView(label("Notificações com a pegada da Dynamic Island", 13f, GREY))
         })
     }

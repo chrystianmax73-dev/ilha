@@ -42,13 +42,13 @@ class Prefs(context: Context) {
         get() = sp.getString("ignored_notif", "").orEmpty()
         set(v) = sp.edit().putString("ignored_notif", v).apply()
 
-    var quickReplies: Boolean
-        get() = bool("quick", true)
-        set(v) = put("quick", v)
+    /** One switch for answering from the pill: the ready-made answers and the typing box together. */
+    var replyFromIsland: Boolean
+        get() = bool("reply", bool("quick", true) || bool("typed", true))
+        set(v) = put("reply", v)
 
-    var typedReply: Boolean
-        get() = bool("typed", true)
-        set(v) = put("typed", v)
+    val quickReplies: Boolean get() = replyFromIsland
+    val typedReply: Boolean get() = replyFromIsland
 
     var reply1: String
         get() = sp.getString("r1", "Já respondo").orEmpty()
@@ -72,6 +72,20 @@ class Prefs(context: Context) {
     var showLive: Boolean
         get() = bool("live", true)
         set(v) = put("live", v)
+
+    /** After pausing, the song turns into a round button beside the pill. */
+    var resumeButton: Boolean
+        get() = bool("resume_button", true)
+        set(v) = put("resume_button", v)
+
+    var resumeButtonMinutes: Int
+        get() = int("resume_button_min", 3)
+        set(v) = put("resume_button_min", v)
+
+    /** The Diagnostics card is hidden until this is switched on, by tapping the app's name seven times. */
+    var developerMode: Boolean
+        get() = bool("developer", false)
+        set(v) = put("developer", v)
 
     var showMusic: Boolean
         get() = bool("music", true)

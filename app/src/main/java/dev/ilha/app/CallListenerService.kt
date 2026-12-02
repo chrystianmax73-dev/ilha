@@ -11,6 +11,7 @@ import androidx.core.os.BundleCompat
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.CaseEvent
 import dev.ilha.core.LiveText
+import androidx.core.app.NotificationCompat
 import dev.ilha.core.CallActions
 import dev.ilha.core.CallRole
 import dev.ilha.core.NotifDecision
@@ -46,8 +47,7 @@ class CallListenerService : NotificationListenerService() {
         val c = IslandController(this).also { controller = it; IslandController.instance = it }
 
         media = MediaMonitor(this, ComponentName(this, CallListenerService::class.java)) { content ->
-            if (content != null && prefs.showMusic) c.post(content, defaultExpanded = false)
-            else c.remove(MediaMonitor.MUSIC_ID)
+            if (content != null && prefs.showMusic) c.postMusic(content) else c.removeMusic()
         }.also { it.start() }
 
         battery = BatteryMonitor(this) { percent ->
@@ -136,23 +136,23 @@ class CallListenerService : NotificationListenerService() {
     }
 
     private fun onAudio(c: IslandController, e: AudioMonitor.Event) {
-        val name = e.name
+        // Only short plain titles. The device's own name can be a model code, and a second line adds nothing.
         val content = when {
             e.kind == AudioMonitor.Kind.BUDS && e.connected -> {
                 // If the case was heard a moment ago, the batteries of both earbuds and the case are known too.
                 val beacon = proximity?.recentBeacon()
                 IslandContent(
-                    AUDIO_ID, ActivityKind.AUDIO, name ?: getString(R.string.buds_title), getString(R.string.buds_connected),
+                    AUDIO_ID, ActivityKind.AUDIO, getString(R.string.buds_on), null,
                     audio = AudioInfo(AudioType.BUDS, e.level ?: listOfNotNull(beacon?.left, beacon?.right).minOrNull(),
                         beacon?.left, beacon?.right, beacon?.case),
                     collapseAfterMs = if (beacon != null) 5_000L else 3_500L,
                 ).also { lastBuds = it }
             }
             e.kind == AudioMonitor.Kind.BUDS -> IslandContent(
-                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.buds_off), getString(R.string.buds_off_sub), audio = AudioInfo(AudioType.BUDS_OFF),
+                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.buds_off), null, audio = AudioInfo(AudioType.BUDS_OFF),
             ).also { lastBuds = null }
             e.connected -> IslandContent(
-                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.car_on), getString(R.string.car_on_sub),
+                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.car_on), null,
                 audio = AudioInfo(AudioType.CAR), collapseAfterMs = 2_600L,
             )
             else -> IslandContent(AUDIO_ID, ActivityKind.AUDIO, getString(R.string.car_off), null, audio = AudioInfo(AudioType.CAR_OFF))
@@ -167,20 +167,31 @@ class CallListenerService : NotificationListenerService() {
         c.post(content, defaultExpanded = true, ttlMs = ttl)
     }
 
+    private class FoundReply(val intent: PendingIntent, val inputs: Array<android.app.RemoteInput>, val source: String)
+
+    private fun Notification.Action.hasTypingField() =
+        actionIntent != null && remoteInputs?.any { it.allowFreeFormInput } == true
+
+    private fun foundIn(a: Notification.Action, source: String) =
+        FoundReply(a.actionIntent, a.remoteInputs.filter { it.allowFreeFormInput }.toTypedArray(), source)
+
     /**
-     * The app's own "Reply" button, if it has one: the intent to fire and the text field it reads.
-     * Some apps put it only in the watch version of the notification, so that is looked at too.
+     * The app's own "Reply" button, if it has one. Messaging apps are not all alike, so it is looked for in four
+     * places, from the most to the least certain: the action the app marks as "reply", any button with a typing
+     * field, the watch version, and the car version that apps fill in for Android Auto.
      */
-    private fun findReply(n: Notification): Pair<PendingIntent, Array<android.app.RemoteInput>>? {
-        val actions = buildList {
-            n.actions?.let { addAll(it) }
-            addAll(Notification.WearableExtender(n).actions)
-        }
-        for (action in actions) {
-            val inputs = action.remoteInputs?.filter { it.allowFreeFormInput } ?: continue
-            if (inputs.isEmpty()) continue
-            val intent = action.actionIntent ?: continue
-            return intent to inputs.toTypedArray()
+    private fun findReply(n: Notification): FoundReply? {
+        val actions = n.actions?.toList().orEmpty()
+        actions.firstOrNull { it.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY && it.hasTypingField() }
+            ?.let { return foundIn(it, "ação de resposta") }
+        actions.firstOrNull { it.hasTypingField() }?.let { return foundIn(it, "botão") }
+        Notification.WearableExtender(n).actions.firstOrNull { it.hasTypingField() }?.let { return foundIn(it, "relógio") }
+        runCatching { NotificationCompat.CarExtender(n).unreadConversation }.getOrNull()?.let { conversation ->
+            val input = conversation.remoteInput
+            val intent = conversation.replyPendingIntent
+            if (input != null && intent != null) {
+                return FoundReply(intent, arrayOf(android.app.RemoteInput.Builder(input.resultKey).build()), "carro")
+            }
         }
         return null
     }
@@ -251,7 +262,7 @@ class CallListenerService : NotificationListenerService() {
     private fun onCase(c: IslandController, e: CaseEvent) {
         val b = when (e) { is CaseEvent.Opened -> e.beacon; is CaseEvent.Updated -> e.beacon }
         val content = IslandContent(
-            AUDIO_ID, ActivityKind.AUDIO, getString(R.string.case_open), b.model.label,
+            AUDIO_ID, ActivityKind.AUDIO, getString(R.string.case_open), null,
             audio = AudioInfo(AudioType.BUDS, listOfNotNull(b.left, b.right).minOrNull(), b.left, b.right, b.case),
             collapseAfterMs = 5_000L,
         )
@@ -331,11 +342,17 @@ class CallListenerService : NotificationListenerService() {
             count > 1 -> getString(R.string.n_new_messages, count)
             else -> getString(R.string.new_message)
         }
-        val reply = if (!prefs.hideOriginalMessage && (prefs.quickReplies || prefs.typedReply)) {
-            findReply(n)?.let { (intent, inputs) ->
-                ReplyInfo(intent, inputs, if (prefs.quickReplies) prefs.replies() else emptyList(), prefs.typedReply)
-            }
-        } else null
+        val found = if (!prefs.hideOriginalMessage && prefs.replyFromIsland) findReply(n) else null
+        val reply = found?.let { ReplyInfo(it.intent, it.inputs, prefs.replies(), typed = true) }
+        // For the diagnostic: why a message could not be answered from the pill. Counts only, never words.
+        NotificationLog.addNote(
+            "resposta: " + when {
+                !prefs.replyFromIsland -> "desligada nas configurações"
+                prefs.hideOriginalMessage -> "desligada (ocultar notificação original)"
+                found != null -> "disponível (${found.source})"
+                else -> "o app não oferece (botões=${n.actions?.size ?: 0})"
+            },
+        )
         val content = IslandContent(
             id = id,
             kind = ActivityKind.MESSAGE,

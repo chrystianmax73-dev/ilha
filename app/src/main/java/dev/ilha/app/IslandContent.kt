@@ -41,6 +41,10 @@ data class IslandContent(
     /** The pause and stop buttons of the app's own notification. */
     val buttons: List<LiveButton> = emptyList(),
     val upload: Boolean = false,
+    /** A vivid colour taken from the cover, for the progress bar and the glow. Null when there is no cover. */
+    val accent: Int? = null,
+    /** Tells two covers apart without comparing pictures, so a song change is told from a play or pause. */
+    val artKey: Int? = null,
     /** The pill folds back to compact after this long, then leaves when its own time is up. */
     val collapseAfterMs: Long? = null,
 )
@@ -75,9 +79,18 @@ data class CallInfo(
     val decline: PendingIntent?,
 )
 
+/**
+ * The player's controls and where it is. [positionMs] was true at [reportedAtMs] (the phone's elapsed-time clock);
+ * [speed] says how fast it has moved on since, so the bar can run without being told every second.
+ */
 data class MediaInfo(
     val playing: Boolean,
     val previous: (() -> Unit)?,
     val playPause: (() -> Unit)?,
     val next: (() -> Unit)?,
+    val seekTo: ((Long) -> Unit)? = null,
+    val positionMs: Long = 0,
+    val reportedAtMs: Long = 0,
+    val speed: Float = 0f,
+    val durationMs: Long = 0,
 )

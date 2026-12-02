@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.util.DisplayMetrics
@@ -27,6 +28,8 @@ import dev.ilha.core.Geometry
 import dev.ilha.core.ButtonKind
 import dev.ilha.core.IslandItem
 import dev.ilha.core.LiveText
+import dev.ilha.core.MusicPhase
+import dev.ilha.core.MusicTimeline
 import dev.ilha.core.Orientation
 import dev.ilha.core.Presenter
 import dev.ilha.core.ScreenContext
@@ -67,12 +70,23 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private var typingId: String? = null
     private val typingTimeout = Runnable { view?.endTyping() }
 
+    // ---- a paused song: it stays a moment, folds small, becomes a round button beside the pill, then goes
+    private var musicId: String? = null
+    private var musicPausedAt: Long? = null
+    private var musicFolded = false
+    private var musicGone = false
+    private var bubble: BubbleView? = null
+    private var bubbleContent: IslandContent? = null
+
     private val poll = object : Runnable {
         override fun run() {
             evaluate()
             // Polling runs only while something is on the list, so an idle phone does no work at all.
             // A running clock moves every second; everything else can wait.
-            if (entries.isNotEmpty()) handler.postDelayed(this, if (entries.values.any { it.content.clock != null }) 1_000L else POLL_MS)
+            if (entries.isNotEmpty() || bubbleContent != null) {
+                val fast = entries.values.any { it.content.clock != null } || musicPausedAt != null
+                handler.postDelayed(this, if (fast) 1_000L else POLL_MS)
+            }
         }
     }
 
@@ -107,6 +121,61 @@ class IslandController(private val context: Context) : IslandView.Listener {
         if (entries.remove(id) != null) evaluate()
     }
 
+    /**
+     * The song that is playing, or paused. Playing keeps it on the pill. Pausing keeps it there for a moment, and
+     * [advanceMusic] then folds it, turns it into a round button, and finally lets it go.
+     */
+    fun postMusic(content: IslandContent) {
+        musicId = content.id
+        val playing = content.media?.playing == true
+        if (playing) {
+            musicPausedAt = null; musicFolded = false; musicGone = false
+            clearBubble(animated = true)
+            post(content, defaultExpanded = false)
+            return
+        }
+        // A paused player that was already given up on stays given up on, until it plays again.
+        if (musicGone) return
+        if (musicPausedAt == null) { musicPausedAt = System.currentTimeMillis(); musicFolded = false }
+        if (bubbleContent != null) {
+            bubbleContent = content
+            bubble?.bind(content)
+            return
+        }
+        post(content, defaultExpanded = false)
+    }
+
+    /** The player is gone: no song, no button. */
+    fun removeMusic() {
+        val id = musicId
+        musicPausedAt = null; musicFolded = false; musicGone = false
+        clearBubble(animated = true)
+        if (id != null) remove(id)
+    }
+
+    private fun advanceMusic(now: Long) {
+        val pausedAt = musicPausedAt ?: return
+        val id = musicId ?: return
+        when (MusicTimeline.phase(now - pausedAt, prefs.resumeButtonMinutes * 60_000L, prefs.resumeButton)) {
+            MusicPhase.FIXED -> Unit
+            MusicPhase.COMPACT -> if (!musicFolded) {
+                musicFolded = true
+                if (shownId == id && expandedNow) view?.requestExpanded(false)
+            }
+            MusicPhase.BUTTON -> if (bubbleContent == null) {
+                bubbleContent = entries[id]?.content
+                entries.remove(id)
+                if (manualId == id) manualId = null
+            }
+            MusicPhase.GONE -> {
+                musicGone = true; musicPausedAt = null
+                clearBubble(animated = true)
+                entries.remove(id)
+                if (manualId == id) manualId = null
+            }
+        }
+    }
+
     /** Re-reads the settings and redraws. Called while the user drags a slider. */
     fun refresh() = evaluate()
 
@@ -133,6 +202,11 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 ),
                 defaultExpanded = false, ttlMs = prefs.screenTime * 1000L,
             )
+            ActivityKind.CHARGING -> post(
+                IslandContent(SIM_CHARGE, kind, context.getString(R.string.charging), "54%", trailing = "54%", level = 54, collapseAfterMs = 3_000),
+                defaultExpanded = true, ttlMs = 4_600,
+            )
+            ActivityKind.MUSIC -> simulateMusic(true, 48_000L, SystemClock.elapsedRealtime())
             ActivityKind.CHARGING -> post(
                 IslandContent(SIM_CHARGE, kind, context.getString(R.string.charging), "54%", trailing = "54%", level = 54, collapseAfterMs = 3_000),
                 defaultExpanded = true, ttlMs = 4_600,
@@ -169,6 +243,27 @@ class IslandController(private val context: Context) : IslandView.Listener {
         }
     }
 
+    /** A song that pauses and plays for real, so the whole pause story can be tried without a player. */
+    private fun simulateMusic(playing: Boolean, positionMs: Long, reportedAt: Long) {
+        val speed = if (playing) 1f else 0f
+        val total = 215_000L
+        val toggle = {
+            val now = SystemClock.elapsedRealtime()
+            simulateMusic(!playing, MusicTimeline.positionMs(positionMs, reportedAt, speed, now, total), now)
+        }
+        postMusic(
+            IslandContent(
+                SIM_MUSIC, ActivityKind.MUSIC, "Música de teste", "Artista", appIcon = ownIcon(),
+                accent = 0xFFFF7A59.toInt(), artKey = 1,
+                media = MediaInfo(
+                    playing, previous = {}, playPause = toggle, next = {},
+                    seekTo = { ms -> simulateMusic(playing, ms, SystemClock.elapsedRealtime()) },
+                    positionMs = positionMs, reportedAtMs = reportedAt, speed = speed, durationMs = total,
+                ),
+            ),
+        )
+    }
+
     private fun ownIcon() = runCatching { context.packageManager.getApplicationIcon(context.packageName) }.getOrNull()
 
     /** A reply button that goes nowhere, so the reply part of the pill can be tried without a real message. */
@@ -182,20 +277,21 @@ class IslandController(private val context: Context) : IslandView.Listener {
     fun simulateAudio(type: AudioType) {
         val c = context
         val content = when (type) {
-            AudioType.BUDS -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_title), c.getString(R.string.buds_connected),
-                audio = AudioInfo(type, 82), collapseAfterMs = 3_500)
-            AudioType.BUDS_OFF -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_off), c.getString(R.string.buds_off_sub), audio = AudioInfo(type))
-            AudioType.CAR -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.car_on), c.getString(R.string.car_on_sub),
+            AudioType.BUDS -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_on), null,
+                audio = AudioInfo(type, 82, 82, 80, 65), collapseAfterMs = 5_000)
+            AudioType.BUDS_OFF -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_off), null, audio = AudioInfo(type))
+            AudioType.CAR -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.car_on), null,
                 audio = AudioInfo(type), collapseAfterMs = 2_600)
             AudioType.CAR_OFF -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.car_off), null, audio = AudioInfo(type))
         }
-        val ttl = when (type) { AudioType.BUDS -> 5_400L; AudioType.CAR -> 4_400L; else -> 2_800L }
+        val ttl = when (type) { AudioType.BUDS -> 7_000L; AudioType.CAR -> 4_400L; else -> 2_800L }
         post(content, defaultExpanded = true, ttlMs = ttl)
     }
 
     fun shutdown() {
         handler.removeCallbacksAndMessages(null)
         dm.unregisterDisplayListener(displayListener)
+        clearBubble(animated = false)
         detach()
         entries.clear()
     }
@@ -204,20 +300,23 @@ class IslandController(private val context: Context) : IslandView.Listener {
         val now = System.currentTimeMillis()
         syncCallStates()
         tickClocks(now)
-        entries.values.removeAll { e -> e.item.id != typingId && e.item.expiresAt?.let { it <= now } == true }
+        advanceMusic(now)
         if (manualId != null && !entries.containsKey(manualId)) manualId = null
+        entries.values.removeAll { e -> e.item.id != typingId && e.item.expiresAt?.let { it <= now } == true }
         val ranked = Presenter.rank(entries.values.map { it.item }, now)
         // A call is allowed to interrupt typing; nothing else is.
         if (typingId != null && ranked.firstOrNull()?.kind == ActivityKind.CALL) view?.endTyping()
         val picked = typingId?.let { id -> entries[id]?.item } ?: Presenter.choose(ranked, manualId, manualAt, now)
         val entry = picked?.let { entries[it.id] }
-        if (entry == null) {
-            // Nothing left to show: fold back into the camera.
-            detach(animated = true)
-            return
-        }
+
         if (!prefs.enabled || !Settings.canDrawOverlays(context)) {
             detach()
+            hideBubbleWindow()
+            return
+        }
+        if (entry == null && bubbleContent == null) {
+            // Nothing left to show: fold back into the camera.
+            detach(animated = true)
             return
         }
         val screen = ScreenContext(
@@ -225,14 +324,86 @@ class IslandController(private val context: Context) : IslandView.Listener {
             foregroundPackage = foreground.current(),
             screenOn = power.isInteractive,
         )
-        // The calibration guide is for placing the pill, so it shows over everything except landscape.
-        val allowed = if (entry.item.kind == ActivityKind.GUIDE) {
-            screen.orientation == Orientation.PORTRAIT && screen.screenOn
+        if (entry == null) {
+            detach(animated = true)
         } else {
-            VisibilityPolicy.shouldShow(screen, prefs.visibility())
+            // The calibration guide is for placing the pill, so it shows over everything except landscape.
+            val allowed = if (entry.item.kind == ActivityKind.GUIDE) {
+                screen.orientation == Orientation.PORTRAIT && screen.screenOn
+            } else {
+                VisibilityPolicy.shouldShow(screen, prefs.visibility())
+            }
+            // Hiding for landscape or a banking app is immediate: nothing may be left on screen.
+            if (allowed) show(entry) else detach()
         }
-        // Hiding for landscape or a banking app is immediate: nothing may be left on screen.
-        if (allowed) show(entry) else detach()
+        // The round resume button follows the very same rules as the island.
+        if (bubbleContent != null && VisibilityPolicy.shouldShow(screen, prefs.visibility())) showBubble() else hideBubbleWindow()
+    }
+
+    // ---- the round button that stays beside the pill after a pause
+
+    private fun showBubble() {
+        val content = bubbleContent ?: return
+        val appearance = prefs.appearance()
+        val placement = Geometry.placement(appearance.calibration, cutout(), screenWidthDp())
+        val params = bubbleParams(placement, appearance)
+        val existing = bubble
+        if (existing != null) {
+            existing.bind(content)
+            runCatching { wm.updateViewLayout(existing, params) }
+            return
+        }
+        val created = BubbleView(context, object : BubbleView.Listener {
+            override fun onTap() {
+                // Play again. The player then reports it, and the song comes back as a pill by itself.
+                val play = bubbleContent?.media?.playPause
+                if (play == null) clearBubble(animated = true) else play()
+            }
+            override fun onDismiss() {
+                // Pressing and holding sends the button away for good, until the next song starts.
+                musicGone = true; musicPausedAt = null
+                clearBubble(animated = true)
+            }
+        })
+        created.bind(content)
+        if (runCatching { wm.addView(created, params) }.isSuccess) {
+            bubble = created
+            created.popIn()
+        }
+    }
+
+    private fun hideBubbleWindow() {
+        val v = bubble ?: return
+        bubble = null
+        runCatching { wm.removeViewImmediate(v) }
+    }
+
+    private fun clearBubble(animated: Boolean) {
+        bubbleContent = null
+        val v = bubble ?: return
+        bubble = null
+        if (animated) v.popOut { runCatching { wm.removeViewImmediate(v) } } else runCatching { wm.removeViewImmediate(v) }
+    }
+
+    private fun bubbleParams(p: dev.ilha.core.Placement, appearance: dev.ilha.core.Appearance): WindowManager.LayoutParams {
+        val d = context.resources.displayMetrics.density
+        val size = (BUBBLE_DP * d).toInt()
+        return WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // Just past the widest the pill can get, so it never lands on the status bar's own icons.
+            x = ((p.offsetXDp + appearance.compactMaxWidthDp / 2f + 4f + BUBBLE_DP / 2f) * d).toInt()
+            y = (maxOf(0f, p.topDp + (p.cameraHeightDp - BUBBLE_DP) / 2f) * d).toInt()
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            title = "ilha-bubble"
+        }
     }
 
     /**
@@ -417,24 +588,13 @@ class IslandController(private val context: Context) : IslandView.Listener {
         }.isSuccess
         view?.endTyping()
         if (!ok) { toast("Não foi possível responder por aqui."); return }
-        // Show what was sent for a moment, then let the pill go.
-        post(c.copy(reply = null, sent = text), defaultExpanded = true)
-        entries[c.id]?.expandNow = true
-        handler.postDelayed({ remove(c.id) }, REPLY_SHOWN_MS)
+        // Sent: no notice. The pill just closes, smoothly.
+        remove(c.id)
     }
 
-    /** One of the app's own Pause or Stop buttons, pressed on the pill. */
-    override fun onLiveButton(index: Int) {
-        val c = current() ?: return
-        val button = c.buttons.getOrNull(index) ?: return
-        if (c.id.startsWith("sim-")) {
-            toast("Teste: ${button.label}")
-            if (button.kind == ButtonKind.STOP) remove(c.id)
-            return
-        }
-        send(button.intent)
-        // Stopping ends it: do not wait for the app to take its notification away.
-        if (button.kind == ButtonKind.STOP) remove(c.id)
+    /** The user dragged the song's bar to a new place. */
+    override fun onSeek(positionMs: Long) {
+        current()?.media?.seekTo?.invoke(positionMs)
     }
 
     override fun onAction(action: IslandView.Action) {
@@ -500,6 +660,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
         private const val SIM_NAV = "sim-nav"
         private const val SIM_LIVE = "sim-live"
         private const val POLL_MS = 1_500L
+        private const val BUBBLE_DP = 26f
         private const val TYPING_IDLE_MS = 30_000L
         private const val TYPING_GRACE_MS = 8_000L
         private const val REPLY_SHOWN_MS = 1_700L
