@@ -18,7 +18,16 @@ data class IslandContent(
     val media: MediaInfo? = null,
     /** Opens the source app when the pill is tapped. */
     val open: PendingIntent? = null,
+    /** Battery percent, for the charging view. */
+    val level: Int? = null,
+    val audio: AudioInfo? = null,
+    /** The pill folds back to compact after this long, then leaves when its own time is up. */
+    val collapseAfterMs: Long? = null,
 )
+
+enum class AudioType { BUDS, BUDS_OFF, CAR, CAR_OFF }
+
+data class AudioInfo(val type: AudioType, val level: Int? = null)
 
 /** Intents come from the dialer's own notification. */
 data class CallInfo(

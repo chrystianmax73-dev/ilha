@@ -78,9 +78,14 @@ class IslandController(private val context: Context) : IslandView.Listener {
         // An update keeps its place in the queue and its clock; only new activities start fresh.
         val item = IslandItem(content.id, content.kind, old?.item?.postedAt ?: now, if (old == null) ttlMs?.let { now + it } else old.item.expiresAt)
         entries[content.id] = Entry(item, content, defaultExpanded)
+        content.collapseAfterMs?.let { ms ->
+            handler.postDelayed({ if (shownId == content.id) view?.requestExpanded(false) }, ms)
+        }
         handler.removeCallbacks(poll)
         handler.post(poll)
     }
+
+    fun contains(id: String) = entries.containsKey(id)
 
     fun remove(id: String) {
         if (entries.remove(id) != null) evaluate()
@@ -111,9 +116,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 defaultExpanded = true, ttlMs = prefs.screenTime * 1000L,
             )
             ActivityKind.CHARGING -> post(
-                IslandContent(SIM_CHARGE, kind, "Carregando", "54%", trailing = "54%"),
-                defaultExpanded = true, ttlMs = 4_000,
+                IslandContent(SIM_CHARGE, kind, context.getString(R.string.charging), "54%", trailing = "54%", level = 54, collapseAfterMs = 3_000),
+                defaultExpanded = true, ttlMs = 4_600,
             )
+            ActivityKind.AUDIO -> simulateAudio(AudioType.BUDS)
             ActivityKind.MUSIC -> post(
                 IslandContent(
                     SIM_MUSIC, kind, "Música de teste", "Artista",
@@ -123,6 +129,20 @@ class IslandController(private val context: Context) : IslandView.Listener {
             )
             ActivityKind.GUIDE -> setGuide(true)
         }
+    }
+
+    fun simulateAudio(type: AudioType) {
+        val c = context
+        val content = when (type) {
+            AudioType.BUDS -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_title), c.getString(R.string.buds_connected),
+                audio = AudioInfo(type, 82), collapseAfterMs = 3_500)
+            AudioType.BUDS_OFF -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.buds_off), c.getString(R.string.buds_off_sub), audio = AudioInfo(type))
+            AudioType.CAR -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.car_on), c.getString(R.string.car_on_sub),
+                audio = AudioInfo(type), collapseAfterMs = 2_600)
+            AudioType.CAR_OFF -> IslandContent(SIM_AUDIO, ActivityKind.AUDIO, c.getString(R.string.car_off), null, audio = AudioInfo(type))
+        }
+        val ttl = when (type) { AudioType.BUDS -> 5_400L; AudioType.CAR -> 4_400L; else -> 2_800L }
+        post(content, defaultExpanded = true, ttlMs = ttl)
     }
 
     fun shutdown() {
@@ -334,6 +354,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
         private const val SIM_MSG = "sim-message"
         private const val SIM_CHARGE = "sim-charging"
         private const val SIM_MUSIC = "sim-music"
+        private const val SIM_AUDIO = "sim-audio"
         private const val POLL_MS = 1_500L
     }
 }

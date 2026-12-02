@@ -302,10 +302,17 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun appIcon(c: IslandContent): Drawable? = when (c.kind) {
         ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()?.also { it.setTint(GREEN) }
         ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()?.also { it.setTint(GREEN) }
+        ActivityKind.AUDIO -> context.getDrawable(audioIcon(c.audio?.type))?.mutate()
         // Small icons are one-colour shapes meant to be tinted. A chat bubble stands in when there is none.
         ActivityKind.MESSAGE -> (c.icon?.constantState?.newDrawable() ?: context.getDrawable(android.R.drawable.sym_action_chat))
             ?.mutate()?.also { it.setTint(Color.WHITE) }
         else -> c.icon?.constantState?.newDrawable()?.mutate()
+    }
+
+    private fun audioIcon(type: AudioType?) = when (type) {
+        AudioType.CAR, AudioType.CAR_OFF -> R.drawable.ic_car
+        AudioType.BUDS_OFF -> R.drawable.ic_buds_off
+        else -> R.drawable.ic_buds
     }
 
     private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
@@ -329,7 +336,12 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         c.kind == ActivityKind.MESSAGE -> label(c.title, 12f, Color.WHITE, bold = true).apply {
             layoutParams = LayoutParams(slotPx - dp(16f).toInt(), LayoutParams.WRAP_CONTENT)
         }
-        c.trailing != null -> label(c.trailing, 11f, Color.WHITE)
+        c.kind == ActivityKind.AUDIO -> when (c.audio?.type) {
+            AudioType.BUDS -> c.audio.level?.let { label("$it%", 11f, GREEN, bold = true) }
+            AudioType.CAR -> label("Carro", 11f, Color.WHITE)
+            else -> null
+        }
+        c.trailing != null -> label(c.trailing, 11f, if (c.kind == ActivityKind.CHARGING) GREEN else Color.WHITE, bold = c.kind == ActivityKind.CHARGING)
         else -> null
     }
 
@@ -341,6 +353,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         if (c.kind == ActivityKind.GUIDE) return
         val pad = dp(16f).toInt()
         expandedColumn.setPadding(pad, dp(placement.cameraHeightDp + 4f).toInt(), pad, dp(12f).toInt())
+
+        if (c.kind == ActivityKind.CHARGING) { buildCharging(c); return }
 
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -371,10 +385,30 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         }
     }
 
+    /** "Carregando" over a big percentage on the left; the battery filling on the right. */
+    private fun buildCharging(c: IslandContent) {
+        val level = c.level ?: 0
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4f).toInt(), 0, dp(4f).toInt(), 0)
+        }
+        val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(c.title, 12f, textSecondary))
+        texts.addView(label("$level%", 34f, textPrimary, bold = true))
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(BatteryView(context, level, textSecondary), LinearLayout.LayoutParams(dp(64f).toInt(), dp(32f).toInt()))
+        expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
     private fun bigIcon(c: IslandContent): View? {
-        val round = c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING
+        val round = c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING || c.kind == ActivityKind.AUDIO
         val drawable: Drawable = when (c.kind) {
             ActivityKind.CALL, ActivityKind.CHARGING -> appIcon(c)
+            ActivityKind.AUDIO -> appIcon(c)?.also {
+                val off = c.audio?.type == AudioType.BUDS_OFF || c.audio?.type == AudioType.CAR_OFF
+                it.setTint(if (off) textSecondary else textPrimary)
+            }
             // The glass is light in the light theme, so the app's mark is drawn dark there.
             ActivityKind.MESSAGE -> appIcon(c)?.also { it.setTint(textPrimary) }
             else -> appIcon(c)
@@ -384,7 +418,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             scaleType = if (c.kind == ActivityKind.MUSIC) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER
             this.background = GradientDrawable().apply {
                 cornerRadius = dp(if (round) 22f else 10f)
-                setColor(if (round) 0x3330D158 else tileColour)
+                setColor(if (c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING) 0x3330D158 else tileColour)
             }
             if (c.kind == ActivityKind.MESSAGE) setPadding(dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt())
             clipToOutline = true
@@ -396,6 +430,14 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         c.call?.let { call ->
             out += circle(R.drawable.ic_call_end, RED, Color.WHITE, R.string.decline) { listener.onAction(Action.DECLINE) }
             if (call.kind == CallKind.INCOMING) out += circle(R.drawable.ic_call, GREEN, Color.WHITE, R.string.answer) { listener.onAction(Action.ANSWER) }
+        }
+        c.audio?.let { a ->
+            val level = a.level
+            if (a.type == AudioType.BUDS && level != null) {
+                out += RingView(context, level, tileColour, textPrimary).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(40f).toInt(), dp(40f).toInt()).apply { marginStart = dp(6f).toInt() }
+                }
+            }
         }
         // The transport row (previous, play, next) is built in buildExpanded. Only the output button shares the title row.
         if (c.media != null) {
@@ -428,6 +470,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         ActivityKind.MUSIC -> 108f
         ActivityKind.MESSAGE -> 72f
         ActivityKind.CALL -> 70f
+        ActivityKind.CHARGING -> 74f
         else -> 60f
     }
 

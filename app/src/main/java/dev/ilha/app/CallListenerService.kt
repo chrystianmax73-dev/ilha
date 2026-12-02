@@ -3,6 +3,8 @@ package dev.ilha.app
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.os.BundleCompat
@@ -23,6 +25,8 @@ class CallListenerService : NotificationListenerService() {
     private var controller: IslandController? = null
     private var media: MediaMonitor? = null
     private var battery: BatteryMonitor? = null
+    private var audio: AudioMonitor? = null
+    private var lastBuds: IslandContent? = null
     private lateinit var prefs: Prefs
 
     override fun onListenerConnected() {
@@ -37,9 +41,22 @@ class CallListenerService : NotificationListenerService() {
         battery = BatteryMonitor(this) { percent ->
             if (prefs.showCharging) {
                 c.post(
-                    IslandContent("charging", ActivityKind.CHARGING, "Carregando", "$percent%", trailing = "$percent%"),
-                    defaultExpanded = true, ttlMs = CHARGING_MS,
+                    IslandContent(
+                        "charging", ActivityKind.CHARGING, getString(R.string.charging), "$percent%",
+                        trailing = "$percent%", level = percent, collapseAfterMs = 3_000L,
+                    ),
+                    defaultExpanded = true, ttlMs = 4_600L,
                 )
+            }
+        }.also { it.start() }
+
+        audio = AudioMonitor(this, Handler(Looper.getMainLooper()), { e -> if (prefs.showAudio) onAudio(c, e) }) { _, level ->
+            // The battery often arrives a moment after the connection. Update the pill if it is still up.
+            val buds = lastBuds
+            if (prefs.showAudio && buds != null && c.contains(AUDIO_ID)) {
+                val updated = buds.copy(audio = AudioInfo(AudioType.BUDS, level))
+                lastBuds = updated
+                c.post(updated, defaultExpanded = true)
             }
         }.also { it.start() }
 
@@ -50,6 +67,7 @@ class CallListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         media?.stop(); media = null
         battery?.stop(); battery = null
+        audio?.stop(); audio = null
         controller?.shutdown(); controller = null
         IslandController.instance = null
     }
@@ -70,6 +88,32 @@ class CallListenerService : NotificationListenerService() {
                 if (prefs.hideOriginalMessage) cancelNotification(sbn.key)
             }
         }
+    }
+
+    private fun onAudio(c: IslandController, e: AudioMonitor.Event) {
+        val name = e.name
+        val content = when {
+            e.kind == AudioMonitor.Kind.BUDS && e.connected -> IslandContent(
+                AUDIO_ID, ActivityKind.AUDIO, name ?: getString(R.string.buds_title), getString(R.string.buds_connected),
+                audio = AudioInfo(AudioType.BUDS, e.level), collapseAfterMs = 3_500L,
+            ).also { lastBuds = it }
+            e.kind == AudioMonitor.Kind.BUDS -> IslandContent(
+                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.buds_off), getString(R.string.buds_off_sub), audio = AudioInfo(AudioType.BUDS_OFF),
+            ).also { lastBuds = null }
+            e.connected -> IslandContent(
+                AUDIO_ID, ActivityKind.AUDIO, getString(R.string.car_on), getString(R.string.car_on_sub),
+                audio = AudioInfo(AudioType.CAR), collapseAfterMs = 2_600L,
+            )
+            else -> IslandContent(AUDIO_ID, ActivityKind.AUDIO, getString(R.string.car_off), null, audio = AudioInfo(AudioType.CAR_OFF))
+        }
+        val ttl = when {
+            e.kind == AudioMonitor.Kind.BUDS && e.connected -> 5_400L
+            e.connected -> 4_400L
+            else -> 2_800L
+        }
+        // A new event replaces the last one: connecting right after disconnecting must show the new one.
+        c.remove(AUDIO_ID)
+        c.post(content, defaultExpanded = true, ttlMs = ttl)
     }
 
     private fun callContent(sbn: StatusBarNotification): IslandContent? {
@@ -131,7 +175,7 @@ class CallListenerService : NotificationListenerService() {
     }
 
     private companion object {
-        const val CHARGING_MS = 4_000L
+        const val AUDIO_ID = "audio"
 
         // String values of the system call template extras, written out so they work on Android 10.
         const val EXTRA_CALL_TYPE = "android.callType"

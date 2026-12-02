@@ -29,4 +29,10 @@ class PresenterTest {
         val items = listOf(item("c", ActivityKind.CALL, 9), item("g", ActivityKind.GUIDE, 1))
         assertEquals("g", Presenter.pick(items, 10)?.id)
     }
+
+    @Test fun audioSitsBetweenMessageAndCharging() {
+        val items = listOf(item("c", ActivityKind.CHARGING, 5), item("a", ActivityKind.AUDIO, 1), item("m", ActivityKind.MESSAGE, 0))
+        assertEquals("m", Presenter.pick(items, 10)?.id)
+        assertEquals("a", Presenter.pick(items.filter { it.id != "m" }, 10)?.id)
+    }
 }

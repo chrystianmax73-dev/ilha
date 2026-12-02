@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
@@ -54,6 +55,10 @@ class MainActivity : Activity() {
             permission(c, "Atender chamadas (plano B do botão Atender)", { checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED }) {
                 requestPermissions(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS), 1)
             }
+            permission(c, "Dispositivos próximos (nome dos fones e do carro, bateria)",
+                { Build.VERSION.SDK_INT < Build.VERSION_CODES.S || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED }) {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
+            }
             permission(c, "Acesso ao uso (esconde a ilha sobre bancos)", { ForegroundApp.hasUsageAccess(this) }) {
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
@@ -67,6 +72,7 @@ class MainActivity : Activity() {
             toggle(c, "Música na ilha", prefs.showMusic) { prefs.showMusic = it }
             toggle(c, "Mensagens na ilha", prefs.showMessages) { prefs.showMessages = it }
             toggle(c, "Aviso ao ligar o carregador", prefs.showCharging) { prefs.showCharging = it }
+            toggle(c, "Aviso de fones e carro conectando", prefs.showAudio) { prefs.showAudio = it }
             toggle(c, "Mostrar o texto da mensagem (privacidade: desligado)", prefs.showMessageText) { prefs.showMessageText = it }
             note(c, "Desligado, a ilha mostra só o ícone do app e o nome de quem escreveu. Segure a ilha para expandir.")
             toggle(c, "Ocultar a notificação original da mensagem", prefs.hideOriginalMessage) { prefs.hideOriginalMessage = it }
@@ -110,6 +116,9 @@ class MainActivity : Activity() {
             testButton(c, "Testar mensagem", ActivityKind.MESSAGE)
             testButton(c, "Testar música", ActivityKind.MUSIC)
             testButton(c, "Testar carregamento", ActivityKind.CHARGING)
+            audioTestButton(c, "Testar fones conectando", AudioType.BUDS)
+            audioTestButton(c, "Testar fones desconectando", AudioType.BUDS_OFF)
+            audioTestButton(c, "Testar carro conectando", AudioType.CAR)
         })
 
         setContentView(ScrollView(this).apply {
@@ -227,6 +236,19 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val c = IslandController.instance
                 if (c == null) toast("Ative o acesso às notificações primeiro.") else c.simulate(kind)
+            }
+        })
+    }
+
+    private fun audioTestButton(parent: LinearLayout, text: String, type: AudioType) {
+        parent.addView(Button(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xFF0A84FF.toInt()) }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                val c = IslandController.instance
+                if (c == null) toast("Ative o acesso às notificações primeiro.") else c.simulateAudio(type)
             }
         })
     }

@@ -11,6 +11,10 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Reads the name and type of connected headphones or car, and their battery. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- No INTERNET permission on purpose: nothing leaves the phone. -->
     <!-- No accessibility service on purpose: banking apps flag it. -->
 

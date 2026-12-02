@@ -7,4 +7,12 @@
     <string name="decline">Recusar</string>
     <string name="new_message">Nova mensagem</string>
     <string name="output">Saída de áudio</string>
+    <string name="charging">Carregando</string>
+    <string name="buds_title">Fones de ouvido</string>
+    <string name="buds_connected">Conectado</string>
+    <string name="buds_off">Fones desconectados</string>
+    <string name="buds_off_sub">Áudio de volta no celular</string>
+    <string name="car_on">Carro conectado</string>
+    <string name="car_on_sub">Áudio pelo Bluetooth do carro</string>
+    <string name="car_off">Carro desconectado</string>
 </resources>

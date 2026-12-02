@@ -6,6 +6,8 @@ enum class ActivityKind(val priority: Int) {
     GUIDE(1000),
     CALL(100),
     MESSAGE(60),
+    /** Headphones or a car connecting or disconnecting. */
+    AUDIO(55),
     CHARGING(50),
     MUSIC(10),
 }

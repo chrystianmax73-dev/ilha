@@ -35,6 +35,10 @@ class Prefs(context: Context) {
         get() = bool("music", true)
         set(v) = put("music", v)
 
+    var showAudio: Boolean
+        get() = bool("audio", true)
+        set(v) = put("audio", v)
+
     var showCharging: Boolean
         get() = bool("charging", true)
         set(v) = put("charging", v)
