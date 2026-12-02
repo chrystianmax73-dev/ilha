@@ -69,6 +69,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         /** A key was pressed: the pill must not time out while the user is still typing. */
         fun onTypingActivity()
         fun onExpandedChanged(expanded: Boolean)
+        /** The user closed an open message: it goes away at once, it does not wait on the pill. */
+        fun onDismiss()
     }
 
     private val density = resources.displayMetrics.density
@@ -333,7 +335,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
                 val c = content
                 if (c != null && c.kind != ActivityKind.GUIDE) {
                     val open = e.y > downY
-                    if (open != expanded) setExpanded(open)
+                    if (open != expanded) { if (open) setExpanded(true) else closeOrDismiss() }
                 }
                 return true
             }
@@ -434,8 +436,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val c = content ?: return
         NotificationLog.addNote("toque curto em ${c.kind}, aberta=$expanded")
         if (c.kind == ActivityKind.GUIDE) return
-        // A first tap opens the pill, a second tap opens the app. Music is paused and played by a quick touch (holding opens it).
-        // Everything else opens up first.
+        // A message: a quick touch goes straight to the conversation. Holding opens the pill to answer.
+        if (c.kind == ActivityKind.MESSAGE && c.open != null) { listener.onAction(Action.OPEN); return }
+        // Everything else opens up first, and a second tap opens the app.
         if (!expanded) {
             setExpanded(true)
         } else if (c.open != null) {
@@ -468,7 +471,16 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             listener.onAction(Action.PLAY_PAUSE)
             return
         }
-        setExpanded(!expanded)
+        if (expanded) closeOrDismiss() else setExpanded(true)
+    }
+
+    /** Closing an open message ends it, all at once. Anything else folds back to the small pill. */
+    private fun closeOrDismiss() {
+        if (content?.kind == ActivityKind.MESSAGE) {
+            NotificationLog.addNote("mensagem fechada: some de vez")
+            endTyping()
+            listener.onDismiss()
+        } else setExpanded(false)
     }
 
     private fun setExpanded(value: Boolean) {
@@ -552,7 +564,11 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         else -> R.drawable.ic_buds
     }
 
-    private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
+    /** The compact pill is always black, so the part of the ring still to come is always a light shade. */
+    private fun stageRing(c: IslandContent, size: Int) =
+        StageIconView(context, c.stage ?: 0, c.accent ?: 0xFFFFC24A.toInt(), 0x47FFFFFF).apply { layoutParams = LayoutParams(size, size) }
+
+    private fun leadingIcon(c: IslandContent, size: Int): View = if (c.kind == ActivityKind.LIVE && c.stage != null) stageRing(c, dp(22f).toInt()) else ImageView(context).apply {
         setImageDrawable(appIcon(c))
         layoutParams = LayoutParams(size, size)
         if (c.kind == ActivityKind.MUSIC) { musicArtSmall = this; alpha = if (c.media?.playing != false) 1f else 0.55f }
@@ -630,6 +646,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         expandedColumn.setPadding(pad, dp(placement.cameraHeightDp + 4f).toInt(), pad, dp(12f).toInt())
 
         if (c.kind == ActivityKind.CHARGING) { buildCharging(c); return }
+        if (c.kind == ActivityKind.LIVE && c.stage != null) { buildDelivery(c); return }
         if (hasCaseScene(c)) { buildCaseScene(c); return }
         if (c.kind == ActivityKind.MUSIC && c.media != null) { buildMusic(c); return }
 
@@ -655,6 +672,17 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         controls(c).forEach { row.addView(it) }
         expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // The last few messages of the conversation, the newest in full colour.
+        if (c.kind == ActivityKind.MESSAGE && c.sent == null && c.history.size > 1) {
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            c.history.forEachIndexed { i, line ->
+                list.addView(
+                    label(line, 12f, if (i == c.history.lastIndex) textPrimary else textSecondary).apply { gravity = Gravity.CENTER_VERTICAL },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(17f).toInt()),
+                )
+            }
+            expandedColumn.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f).toInt() })
+        }
         if (c.reply != null && c.sent == null) addReplyUi(c.reply, keepText)
 
         // Music has four buttons, too many to share a row with the title. They get a row of their own.
@@ -909,6 +937,25 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f).toInt() })
     }
 
+    /** An order: the ring and its step on the left, what it says in the middle, when it arrives on the right. */
+    private fun buildDelivery(c: IslandContent) {
+        val scale = appearance.textScalePercent / 100f
+        val ring = StageIconView(context, c.stage ?: 0, c.accent ?: 0xFFFFC24A.toInt(), if (night) 0x38FFFFFF else 0x24000000)
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(ring, LinearLayout.LayoutParams(dp(44f).toInt(), dp(44f).toInt()).apply { marginEnd = dp(10f).toInt() })
+        val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(c.title, 14f * scale, textPrimary, bold = true))
+        if (!c.subtitle.isNullOrBlank()) texts.addView(label(c.subtitle, 12f * scale, textSecondary))
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (c.etaValue != null) {
+            val eta = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+            c.etaLabel?.let { eta.addView(label(it, 10f, textSecondary)) }
+            eta.addView(label(c.etaValue, 19f, textPrimary, bold = true))
+            row.addView(eta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8f).toInt() })
+        }
+        expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+    }
+
     /** "Carregando" over a big percentage on the left; the battery filling on the right. */
     private fun buildCharging(c: IslandContent) {
         val level = c.level ?: 0
@@ -1034,14 +1081,16 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun bodyHeight(c: IslandContent): Float = when (c.kind) {
         ActivityKind.MUSIC -> 140f
         ActivityKind.MESSAGE -> {
-            val r = c.reply
-            // The ready-made answers add a row, and the typing field adds another.
-            72f + if (r != null && c.sent == null) (if (r.replies.isNotEmpty()) 36f else 0f) + (if (r.typed) 44f else 0f) else 72f
+            val r = c.reply?.takeIf { c.sent == null }
+            // The ready-made answers add a row, and the typing field adds another. The history adds a line each.
+            72f + (if (r != null && r.replies.isNotEmpty()) 36f else 0f) + (if (r != null && r.typed) 44f else 0f) +
+                (if (c.sent == null && c.history.size > 1) 8f + 17f * c.history.size else 0f)
         }
         ActivityKind.CALL -> 70f
         ActivityKind.CHARGING -> 74f
         ActivityKind.AUDIO -> if (hasCaseScene(c)) 138f else 60f
-        ActivityKind.TRANSFER, ActivityKind.LIVE -> if (c.progress != null) 76f else 60f
+        ActivityKind.LIVE -> if (c.stage != null) 76f else if (c.progress != null) 76f else 60f
+        ActivityKind.TRANSFER -> if (c.progress != null) 76f else 60f
         else -> 60f
     }
 

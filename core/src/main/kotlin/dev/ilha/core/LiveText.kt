@@ -9,13 +9,56 @@ object LiveText {
         RegexOption.IGNORE_CASE,
     )
     private val MINUTES = Regex("(\\d{1,3})\\s*(min|mins|minutos|minutes)\\b", RegexOption.IGNORE_CASE)
+    /** "20:54-21:09": the window an order or a ride is expected in. */
+    private val WINDOW = Regex("(\\d{1,2})[:h](\\d{2})\\s*[-\u2013\u2014]\\s*(\\d{1,2})[:h](\\d{2})")
+    private val CLOCK_TIME = Regex("(?:\u00e0s|as|at\u00e9|ate|at|by)\\s*(\\d{1,2})[:h](\\d{2})", RegexOption.IGNORE_CASE)
+    private val COUNT_SUFFIX = Regex("\\s*\\(\\d+\\s*(?:novas?\\s+)?(?:mensagens?|messages?|msgs?)\\)\\s*$", RegexOption.IGNORE_CASE)
     private val DISTANCE = Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b", RegexOption.IGNORE_CASE)
 
     /** An ongoing notification that talks about when something arrives, such as an order or a ride. */
     fun looksLikeArrival(title: String?, text: String?): Boolean {
         val all = listOfNotNull(title, text).joinToString(" ")
-        return all.isNotBlank() && ARRIVAL_WORDS.containsMatchIn(all) && MINUTES.containsMatchIn(all)
+        return all.isNotBlank() && ARRIVAL_WORDS.containsMatchIn(all) &&
+            (MINUTES.containsMatchIn(all) || WINDOW.containsMatchIn(all) || CLOCK_TIME.containsMatchIn(all))
     }
+
+    /** True when the text has a window such as "20:54-21:09". */
+    fun hasWindow(title: String?, text: String?): Boolean =
+        WINDOW.containsMatchIn(listOfNotNull(title, text).joinToString(" "))
+
+    /** True when the whole text is only a time window, which makes a poor title. */
+    fun isWindowOnly(text: String?): Boolean = text != null && WINDOW.matchEntire(text.trim()) != null
+
+    /** When something arrives: "Chega at\u00e9" and the end of the window, or "Chega em" and the minutes. Null when unknown. */
+    class Arrival(val label: String, val value: String)
+
+    fun arrival(title: String?, text: String?): Arrival? {
+        val all = listOfNotNull(title, text).joinToString(" ")
+        WINDOW.find(all)?.let { return Arrival("Chega at\u00e9", "%02d:%s".format(it.groupValues[3].toInt(), it.groupValues[4])) }
+        CLOCK_TIME.find(all)?.let { return Arrival("Chega at\u00e9", "%02d:%s".format(it.groupValues[1].toInt(), it.groupValues[2])) }
+        MINUTES.find(all)?.let { return Arrival("Chega em", "${it.groupValues[1]} min") }
+        return null
+    }
+
+    /**
+     * Where an order is, from 0 to 3: confirmed, being prepared, on its way, delivered. Read from the words of the
+     * notification, so it is a guess that fails quietly: null when no word says.
+     */
+    fun deliveryStage(title: String?, text: String?): Int? {
+        val all = java.text.Normalizer.normalize(listOfNotNull(title, text).joinToString(" ").lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+        fun any(vararg w: String) = w.any { it in all }
+        return when {
+            any("entregue", "chegou", "delivered") -> 3
+            any("a caminho", "saiu para", "saiu pra", "entregador", "motoboy", "chegando", "on the way", "out for delivery") -> 2
+            any("prepar", "cozinha", "em producao") -> 1
+            any("confirmad", "aceit", "recebid", "aguardando", "confirmed", "received", "waiting") -> 0
+            else -> null
+        }
+    }
+
+    /** A conversation's name without the count some apps add to it, such as "Fam\u00edlia (3 mensagens)". */
+    fun conversationName(title: String): String = title.replace(COUNT_SUFFIX, "").trim().ifEmpty { title }
 
     /** "12 min" from a sentence such as "Chega em 12 minutos", or null. */
     fun minutes(vararg parts: String?): String? {

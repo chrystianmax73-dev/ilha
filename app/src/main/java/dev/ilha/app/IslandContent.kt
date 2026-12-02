@@ -47,6 +47,13 @@ data class IslandContent(
     val artKey: Int? = null,
     /** The pill folds back to compact after this long, then leaves when its own time is up. */
     val collapseAfterMs: Long? = null,
+    /** Where an order is, 0 to 3 (confirmed, being prepared, on its way, delivered). Null when the words do not say. */
+    val stage: Int? = null,
+    /** When it arrives: a label such as "Chega até" and the time or minutes. Both null when unknown. */
+    val etaLabel: String? = null,
+    val etaValue: String? = null,
+    /** The latest messages of a conversation, oldest first. Empty unless the user chose to show message text. */
+    val history: List<String> = emptyList(),
 )
 
 /**

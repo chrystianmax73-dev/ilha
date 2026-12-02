@@ -203,8 +203,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
             ActivityKind.MESSAGE -> post(
                 IslandContent(
                     SIM_MSG, kind, "Mãe",
-                    (if (prefs.showMessageText) "Chegando em 5 minutos, pode descer?" else context.getString(R.string.new_message)) + " · Ilha",
+                    (if (prefs.showMessageText) context.getString(R.string.n_messages, 5) else context.getString(R.string.n_new_messages, 5)) + " · Ilha",
                     appIcon = runCatching { context.packageManager.getApplicationIcon(context.packageName) }.getOrNull(),
+                    count = 5,
+                    history = if (prefs.showMessageText) listOf("Oi filho", "Tá aí?", "Me liga quando puder 🙏", "Esqueceu a chave de novo?", "❤️") else emptyList(),
                     reply = if (prefs.quickReplies || prefs.typedReply) simulatedReply() else null,
                 ),
                 defaultExpanded = false, ttlMs = prefs.screenTime * 1000L,
@@ -243,7 +245,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 defaultExpanded = false, ttlMs = 45_000,
             )
             ActivityKind.LIVE -> post(
-                IslandContent(SIM_LIVE, kind, "Pedido a caminho", "Chega em 12 min", appIcon = ownIcon(), compact = "12 min", progress = .42f),
+                IslandContent(
+                    SIM_LIVE, kind, "Preparando seu pedido", "Pizzaria Exemplo", appIcon = ownIcon(), compact = "21:09",
+                    stage = 1, etaLabel = "Chega até", etaValue = "21:09", accent = 0xFFFFC24A.toInt(),
+                ),
                 defaultExpanded = false, ttlMs = 45_000,
             )
             ActivityKind.GUIDE -> setGuide(true)
@@ -595,6 +600,11 @@ class IslandController(private val context: Context) : IslandView.Listener {
         if (typingId == null) return
         handler.removeCallbacks(typingTimeout)
         handler.postDelayed(typingTimeout, TYPING_IDLE_MS)
+    }
+
+    /** An open message was closed by the user: it goes at once, and with it its place in the queue. */
+    override fun onDismiss() {
+        shownId?.let { remove(it) }
     }
 
     /** Sends [text] through the message app's own Reply button, as if typed in the notification. */

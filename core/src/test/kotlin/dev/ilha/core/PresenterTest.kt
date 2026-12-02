@@ -36,12 +36,28 @@ class PresenterTest {
         assertEquals("a", Presenter.pick(items.filter { it.id != "m" }, 10)?.id)
     }
 
-    @Test fun rankKeepsAtMostThreeBestFirst() {
+    @Test fun rankKeepsAtMostThreeOtherActivitiesBestFirst() {
         val items = listOf(
             item("m", ActivityKind.MUSIC, 1), item("c", ActivityKind.CALL, 2), item("g", ActivityKind.MESSAGE, 3),
             item("ch", ActivityKind.CHARGING, 4), item("a", ActivityKind.AUDIO, 5),
         )
-        assertEquals(listOf("c", "g", "a"), Presenter.rank(items, 10).map { it.id })
+        assertEquals(listOf("c", "g", "a", "ch"), Presenter.rank(items, 10).map { it.id })
+    }
+
+    @Test fun everyConversationIsReachableUpToTheChatLimit() {
+        val chats = (1..8).map { item("chat$it", ActivityKind.MESSAGE, it.toLong()) }
+        val ranked = Presenter.rank(chats, 100)
+        assertEquals(Presenter.MAX_CHATS, ranked.size)
+        // newest first, the oldest two are the ones left out
+        assertEquals((8 downTo 3).map { "chat$it" }, ranked.map { it.id })
+    }
+
+    @Test fun conversationsDoNotUseUpTheRoomOfOtherActivities() {
+        val items = (1..6).map { item("chat$it", ActivityKind.MESSAGE, it.toLong()) } +
+            listOf(item("m", ActivityKind.MUSIC, 1), item("ch", ActivityKind.CHARGING, 2))
+        val ids = Presenter.rank(items, 100).map { it.id }
+        assertEquals(8, ids.size)
+        assertEquals(setOf("m", "ch"), ids.filter { !it.startsWith("chat") }.toSet())
     }
 
     @Test fun rankSkipsExpired() {

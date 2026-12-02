@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.os.BundleCompat
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.CaseEvent
@@ -88,6 +89,7 @@ class CallListenerService : NotificationListenerService() {
         proximity?.stop(); proximity = null
         instance = null
         controller?.shutdown(); controller = null
+        history.clear()
         IslandController.instance = null
         // Android (and phone makers' battery savers) can drop a notification reader. Without this it stays
         // dropped, and no notification reaches the island until the app is opened again.
@@ -215,6 +217,9 @@ class CallListenerService : NotificationListenerService() {
         var progress: Float? = null
         var clock: ClockSpec? = null
         var upload = false
+        var stage: Int? = null
+        var eta: LiveText.Arrival? = null
+        var shownTitle = title
         when (kind) {
             NotifKind.TIMER -> {
                 // "when" is where the clock counts from; the countdown flag says which way it runs.
@@ -231,7 +236,18 @@ class CallListenerService : NotificationListenerService() {
                 subtitle = listOfNotNull("$pct%", text).joinToString(" · ")
             }
             NotifKind.NAV -> compact = LiveText.distance(title, text) ?: LiveText.minutes(title, text)
-            else -> compact = LiveText.minutes(title, text)
+            else -> {
+                // An order: where it is and when it arrives, as far as the words of the notification say.
+                eta = LiveText.arrival(title, text)
+                compact = eta?.value
+                stage = LiveText.deliveryStage(title, text)
+                // Some apps put only the arrival window in the title. The words are then in the text.
+                if (LiveText.isWindowOnly(title) && !text.isNullOrBlank()) { shownTitle = text; subtitle = appName }
+                // Counts and yes or no only, never the words.
+                @Suppress("DEPRECATION")
+                val custom = n.contentView != null || n.bigContentView != null
+                NotificationLog.addNote("pedido: etapa=${stage ?: "?"}, previsão=${if (eta != null) "sim" else "não"}, layout próprio=${if (custom) "sim" else "não"}")
+            }
         }
 
         // The app's own Pause and Stop buttons. Reply fields are left to the messages.
@@ -250,9 +266,11 @@ class CallListenerService : NotificationListenerService() {
         }
         c.post(
             IslandContent(
-                id = id, kind = activity, title = title.ifBlank { appName.orEmpty() }, subtitle = subtitle,
+                id = id, kind = activity, title = shownTitle.ifBlank { appName.orEmpty() }, subtitle = subtitle,
                 appIcon = appIcon, appName = appName, open = n.contentIntent,
                 compact = compact, progress = progress, clock = clock, buttons = buttons, upload = upload,
+                stage = stage, etaLabel = eta?.label, etaValue = eta?.value,
+                accent = if (stage != null) appIcon?.let { runCatching { CoverColor.of(it.toBitmap(48, 48)) }.getOrNull() } else null,
             ),
             defaultExpanded = false,
         )
@@ -312,6 +330,8 @@ class CallListenerService : NotificationListenerService() {
     }
 
     /** Messages and other notifications share one look: the app's icon, who it is from, and a counter. */
+    private val history = HashMap<String, ArrayDeque<String>>()
+
     private fun postNotification(sbn: StatusBarNotification) {
         val c = controller ?: return
         val n = sbn.notification
@@ -329,15 +349,41 @@ class CallListenerService : NotificationListenerService() {
         val appName = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrNull()
         val appIcon = runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull()
 
-        // The same sender in a row is one pill with a counter, not a new pill each time.
-        val id = "msg:${sbn.packageName}:$title"
+        // A conversation is one pill with a counter, not a new pill each time. It is told apart by the app's own
+        // shortcut for it when there is one, else by its name without the count some apps add ("Família (3 mensagens)").
+        // A group is a conversation like any other.
+        val style = runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) }.getOrNull()
+        val name = LiveText.conversationName(style?.conversationTitle?.toString()?.takeIf { it.isNotBlank() } ?: title)
+        val id = "msg:${sbn.packageName}:${n.shortcutId?.takeIf { it.isNotBlank() } ?: name}"
         val previous = counts[id]
-        val count = if (previous != null && now - previous.second < COUNT_WINDOW_MS && c.contains(id)) previous.first + 1 else 1
+        val running = if (previous != null && now - previous.second < COUNT_WINDOW_MS && c.contains(id)) previous.first + 1 else 1
+        // The notification may carry the unread messages itself, which is a better count than our own.
+        val count = maxOf(running, style?.messages?.size ?: 0)
         counts[id] = count to now
         idByKey[sbn.key] = id
 
+        // The last few messages, kept in memory only and only when the user chose to show message text.
+        if (!c.contains(id)) history.remove(id)
+        val lines: List<String> = if (!prefs.showMessageText) emptyList() else {
+            val isGroup = style?.isGroupConversation == true
+            val fromStyle = style?.messages?.takeLast(HISTORY_MAX)?.mapNotNull { m ->
+                val t = m.text?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val who = m.person?.name?.toString()
+                if (isGroup && !who.isNullOrBlank()) "$who: $t" else t
+            }.orEmpty()
+            if (fromStyle.isNotEmpty()) fromStyle else {
+                val kept = history.getOrPut(id) { ArrayDeque() }
+                if (!text.isNullOrBlank()) kept.addLast(text)
+                while (kept.size > HISTORY_MAX) kept.removeFirst()
+                kept.toList()
+            }
+        }
+        if (lines.isEmpty()) history.remove(id)
+        if (history.size > 40) history.clear()
+
         // Privacy: the words are shown only when the user turned that on.
         val body = when {
+            lines.size > 1 -> if (count > lines.size) getString(R.string.last_n_of, lines.size, count) else getString(R.string.n_messages, lines.size)
             prefs.showMessageText && !text.isNullOrBlank() -> text
             count > 1 -> getString(R.string.n_new_messages, count)
             else -> getString(R.string.new_message)
@@ -356,7 +402,7 @@ class CallListenerService : NotificationListenerService() {
         val content = IslandContent(
             id = id,
             kind = ActivityKind.MESSAGE,
-            title = title.ifBlank { appName ?: text.orEmpty() },
+            title = name.ifBlank { appName ?: text.orEmpty() },
             subtitle = if (appName != null) "$body · $appName" else body,
             icon = runCatching { n.smallIcon?.loadDrawable(this) }.getOrNull(),
             appIcon = appIcon,
@@ -364,8 +410,9 @@ class CallListenerService : NotificationListenerService() {
             count = count,
             open = n.contentIntent,
             reply = reply,
+            history = if (lines.size > 1) lines else emptyList(),
         )
-        // Compact first, like the prototype. Touch opens the app; press and hold opens the pill.
+        // Compact first, like the prototype. A quick touch opens the app; press and hold opens the pill to reply.
         c.post(content, defaultExpanded = false, ttlMs = prefs.screenTime * 1000L, refresh = true)
         // Optional: take the original banner away so it is not shown twice. Its removal must not end the island.
         if (prefs.hideOriginalMessage) { cancelledByUs.add(sbn.key); cancelNotification(sbn.key) }
@@ -378,6 +425,7 @@ class CallListenerService : NotificationListenerService() {
 
         private const val AUDIO_ID = "audio"
         private const val COUNT_WINDOW_MS = 90_000L
+        private const val HISTORY_MAX = 5
 
         // String values of the system call template extras, written out so they work on Android 10.
         private const val EXTRA_CALL_TYPE = "android.callType"

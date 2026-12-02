@@ -78,6 +78,12 @@ class NotificationRulesTest {
     @Test fun anOngoingArrivalTimeIsALiveActivity() =
         shown(n(ongoing = true, title = "Pedido a caminho", body = "Chega em 12 minutos"), NotifKind.LIVE)
 
+    @Test fun anOrderWindowIsLiveEvenWithoutTheOngoingFlag() =
+        shown(n(title = "20:54-21:09", body = "Preparando seu pedido"), NotifKind.LIVE)
+
+    @Test fun aWindowWithNoOrderWordIsJustANotification() =
+        shown(n(title = "10:00-11:00", body = "Reunião na sala 2"), NotifKind.OTHER)
+
     @Test fun anOngoingNoticeWithNoArrivalTimeIsNotLive() =
         skipped(n(ongoing = true, fgs = true, title = "O app está em execução", body = "Toque para abrir"), SkipReason.SERVICE)
 

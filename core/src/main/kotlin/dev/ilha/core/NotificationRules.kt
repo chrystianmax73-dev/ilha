@@ -87,7 +87,8 @@ object NotificationRules {
         n.chronometer || n.category == "stopwatch" -> NotifKind.TIMER
         n.progressMax > 0 && !n.progressIndeterminate -> NotifKind.TRANSFER
         n.category == "navigation" -> NotifKind.NAV
-        (n.ongoing || n.foregroundService) && LiveText.looksLikeArrival(n.title, n.text) -> NotifKind.LIVE
+        // A window such as "20:54-21:09" is what order trackers show; it is rare enough elsewhere to need no "ongoing" flag.
+        (n.ongoing || n.foregroundService || LiveText.hasWindow(n.title, n.text)) && LiveText.looksLikeArrival(n.title, n.text) -> NotifKind.LIVE
         else -> null
     }
 
