@@ -5,4 +5,25 @@
     <string name="call_ongoing">Em chamada</string>
     <string name="answer">Atender</string>
     <string name="decline">Recusar</string>
+    <string name="new_message">Nova mensagem</string>
+    <string name="output">Saída de áudio</string>
+    <string name="charging">Carregando</string>
+    <string name="buds_title">Fones de ouvido</string>
+    <string name="buds_connected">Conectado</string>
+    <string name="buds_off">Fones desconectados</string>
+    <string name="buds_off_sub">Áudio de volta no celular</string>
+    <string name="car_on">Carro conectado</string>
+    <string name="car_on_sub">Áudio pelo Bluetooth do carro</string>
+    <string name="car_off">Carro desconectado</string>
+    <string name="n_new_messages">%d novas mensagens</string>
+    <string name="n_messages">%d mensagens</string>
+    <string name="last_n_of">últimas %1$d de %2$d</string>
+    <string name="reply_sent">Resposta enviada</string>
+    <string name="reply_hint">Responder…</string>
+    <string name="send">Enviar</string>
+    <string name="case_open">Estojo aberto</string>
+    <string name="pause">Pausar</string>
+    <string name="resume">Retomar</string>
+    <string name="stop">Parar</string>
+    <string name="buds_on">Fones conectados</string>
 </resources>
