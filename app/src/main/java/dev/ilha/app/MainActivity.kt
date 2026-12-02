@@ -159,6 +159,8 @@ class MainActivity : Activity() {
             slider(c, "Largura da ilha expandida", 220, 380, { prefs.expandedWidth }, { prefs.expandedWidth = it }, " dp")
             slider(c, "Largura máxima do compacto (nomes longos são cortados)", 100, 220, { prefs.compactMax }, { prefs.compactMax = it }, " dp")
             slider(c, "Margem lateral do compacto", 20, 70, { prefs.sideMargin }, { prefs.sideMargin = it }, " dp")
+            slider(c, "Queixo (alvo de toque abaixo da barra de status)", 0, 60, { prefs.chin }, { prefs.chin = it }, " dp")
+            note(c, "A barra de status do sistema fica por cima da ilha e não deixa o toque passar ali. O queixo estende a pílula compacta um pouco abaixo dela, para o dedo ter onde tocar de verdade.")
         })
 
         column.addView(card("4. Calibrar com a câmera") { c ->

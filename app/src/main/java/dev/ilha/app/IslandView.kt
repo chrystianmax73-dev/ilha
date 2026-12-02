@@ -170,7 +170,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
         val slot = slotWidthDp(next)
         compactW = placement.cameraWidthDp + 2 * CAMERA_GAP_DP + 2 * slot
-        compactH = placement.cameraHeightDp
+        // The compact pill reaches past the camera, into the chin, so there is real room below the status
+        // bar's own band for a finger to land. Icon and name centre in this full height, not just the camera's.
+        compactH = placement.cameraHeightDp + appearance.chinDp
         expandedW = Geometry.expandedWidth(appearance.expandedWidthDp, screenWidthDp)
         expandedH = placement.cameraHeightDp + bodyHeight(next)
 

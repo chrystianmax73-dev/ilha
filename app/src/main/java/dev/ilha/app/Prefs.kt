@@ -146,6 +146,9 @@ class Prefs(context: Context) {
     var sideMargin: Int
         get() = int("side", 38)
         set(v) = put("side", v)
+    var chin: Int
+        get() = int("chin", 22)
+        set(v) = put("chin", v)
     var opacity: Int
         get() = int("opacity", 86)
         set(v) = put("opacity", v)
@@ -181,6 +184,7 @@ class Prefs(context: Context) {
         expandedWidthDp = expandedWidth.toFloat(),
         compactSideMarginDp = sideMargin.toFloat(),
         compactMaxWidthDp = compactMax.toFloat(),
+        chinDp = chin.toFloat(),
         opacityPercent = opacity,
         screenTimeSeconds = screenTime,
         textScalePercent = textScale,

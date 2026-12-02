@@ -27,6 +27,12 @@ data class Appearance(
      * own icons (mute, Wi-Fi, signal), so a long name is cut short instead of making the pill wider.
      */
     val compactMaxWidthDp: Float = 160f,
+    /**
+     * Extra height the compact pill reaches below the camera, past the status bar's own touch band.
+     * The system's status bar window sits above ours and takes touches in its band regardless of what
+     * we draw there; this is the only part of the compact pill a finger can actually reach.
+     */
+    val chinDp: Float = 22f,
     val opacityPercent: Int = 85,
     val screenTimeSeconds: Int = 10,
     val textScalePercent: Int = 100,
