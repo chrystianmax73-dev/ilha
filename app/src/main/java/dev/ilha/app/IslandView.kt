@@ -352,6 +352,18 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         controls(c).forEach { row.addView(it) }
         expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // Music has four buttons, too many to share a row with the title. They get a row of their own.
+        c.media?.let { m ->
+            val transport = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            transport.addView(circle(android.R.drawable.ic_media_previous, 0, textPrimary, 0, 40f) { listener.onAction(Action.PREVIOUS) })
+            transport.addView(circle(
+                if (m.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                tileColour, textPrimary, 0, 40f,
+            ) { listener.onAction(Action.PLAY_PAUSE) })
+            transport.addView(circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 40f) { listener.onAction(Action.NEXT) })
+            expandedColumn.addView(transport, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f).toInt() })
+        }
     }
 
     private fun bigIcon(c: IslandContent): View? {
@@ -380,14 +392,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             out += circle(R.drawable.ic_call_end, RED, Color.WHITE, R.string.decline) { listener.onAction(Action.DECLINE) }
             if (call.kind == CallKind.INCOMING) out += circle(R.drawable.ic_call, GREEN, Color.WHITE, R.string.answer) { listener.onAction(Action.ANSWER) }
         }
-        c.media?.let { m ->
-            out += circle(android.R.drawable.ic_media_previous, 0, textPrimary, 0, 36f) { listener.onAction(Action.PREVIOUS) }
-            out += circle(
-                if (m.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                tileColour, textPrimary, 0, 40f,
-            ) { listener.onAction(Action.PLAY_PAUSE) }
-            out += circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 36f) { listener.onAction(Action.NEXT) }
-            // Opens the system volume panel, which is where the output device is changed.
+        // The transport row (previous, play, next) is built in buildExpanded. Only the output button shares the title row.
+        if (c.media != null) {
             out += circle(android.R.drawable.stat_sys_speakerphone, 0, textSecondary, R.string.output, 36f) { listener.onAction(Action.OUTPUT) }
         }
         return out
@@ -414,7 +420,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun bodyHeight(kind: ActivityKind) = when (kind) {
-        ActivityKind.MUSIC -> 76f
+        ActivityKind.MUSIC -> 108f
         ActivityKind.MESSAGE -> 72f
         ActivityKind.CALL -> 70f
         else -> 60f
