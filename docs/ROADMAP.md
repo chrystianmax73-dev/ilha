@@ -9,16 +9,14 @@ Registro do que foi decidido, do que está pendente e do que foi descoberto. Atu
 - Carro conectando: ícone de carro e "Áudio pelo Bluetooth do carro".
 - Detecção de fones e carro: pelo callback de dispositivos de áudio do Android, sem permissão extra. A **porcentagem** da bateria dos fones depende do aparelho e do fone; quando não houver, o aviso aparece sem ela.
 
-## Decisões pendentes
+## Decisões tomadas (02/12/2026)
 
-1. **Várias atividades.** Hoje a ilha mostra uma por vez (ligação > mensagem > fones > carregador > música).
-   - Opção A: até 3 atividades, uma na pílula e as outras alcançadas **deslizando de lado**, com pontinhos. Mais simples.
-   - Opção B: 2 ao mesmo tempo, estilo Apple: uma na pílula e outra numa bolinha separada. Usa uma segunda janela de sobreposição.
-   - Recomendado: começar pela A.
-2. **Responder mensagens pela ilha.**
-   - Opção A: respostas rápidas (botões prontos), sem teclado. Mais segura.
-   - Opção B: digitar de verdade. A janela precisa aceitar teclado e fica com o foco enquanto se digita.
-   - Regras: só se o app da mensagem oferecer o botão de resposta; nunca em apps de banco; "ocultar notificação original" desliga a resposta daquela mensagem.
+1. **Até 3 atividades ao mesmo tempo**, com deslizar de lado e bolinhas indicando quantas há (a Apple mostra 2; aqui são 3). A de maior prioridade fica na frente; deslizar troca. Está no protótipo.
+2. **Respostas rápidas** em mensagens (botões editáveis, três por padrão), ao segurar a ilha. Resposta digitada fica para depois. Regras: só em apps que oferecem resposta na notificação, nunca em apps de banco, e "ocultar notificação original" desliga a resposta daquela mensagem.
+3. **Contador de mensagens**: várias mensagens do mesmo contato viram "Mãe 3". Conversas diferentes entram na fila das 3 atividades.
+4. **Novos tipos de atividade** (no protótipo, ainda não no app): pedido a caminho, motorista chegando, download e upload, navegação, timer, cronômetro e gravação de tela. Dependem de como o app emissor monta a notificação.
+
+Ordem de construção no app, depois da aprovação do protótipo: fila de 3 com deslizar → contador e respostas rápidas → tipos novos, um por vez.
 
 ## Descobertas
 
@@ -28,6 +26,8 @@ Registro do que foi decidido, do que está pendente e do que foi descoberto. Atu
 
 ## Corrigido
 
+- Fechamento da ilha: a mola passava do ponto e uma janela preta ficava parada antes de sumir de uma vez. Agora encolhe até o tamanho do furo, sem sobra, e desvanece (medido: nunca fica menor que o furo).
+- Vidro mais opaco por padrão (86%): o texto da tela de trás aparecia pelo aviso.
 - Ligação tocando aparecia compacta e sem o botão Atender, porque o discador da Samsung não informa o tipo da chamada. Agora o estado vem do modo de áudio do telefone.
 - Protótipo: ilha desalinhada da câmera em tela de celular e ícone fora do eixo do texto.
 
