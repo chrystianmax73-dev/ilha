@@ -296,6 +296,11 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     // A swipe may start on a button, so the pill takes the gesture over once it is clearly sideways.
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) NotificationLog.addNote("toque na janela (x=${e.x.toInt()}, y=${e.y.toInt()}, tela ${width}x${height})")
+        return super.dispatchTouchEvent(e)
+    }
+
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false; NotificationLog.addNote("toque: a pílula recebeu (${content?.kind})") }

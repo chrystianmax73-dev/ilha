@@ -448,8 +448,15 @@ class IslandController(private val context: Context) : IslandView.Listener {
             val ok = runCatching { wm.addView(created, params(placement)) }.isSuccess
             if (!ok) return
             view = created
+            lastParamsKey = paramsKey(placement)
+            NotificationLog.addNote("janela da pílula criada")
         }
-        runCatching { wm.updateViewLayout(v, params(placement)) }
+        // Touching the window's layout every poll is not needed and may disturb touches: only when it changed.
+        val key = paramsKey(placement)
+        if (key != lastParamsKey) {
+            lastParamsKey = key
+            runCatching { wm.updateViewLayout(v, params(placement)) }
+        }
         // Another activity taking over a pill that is already on screen slides in. A swipe keeps the pill open
         // or closed as it was. A pill that was not there starts from the camera.
         val swapping = shownId != null && shownId != entry.item.id
@@ -460,6 +467,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
         entry.expandNow?.let { v.requestExpanded(it); entry.expandNow = null }
         shownId = entry.item.id
     }
+
+    private var lastParamsKey: String? = null
+
+    private fun paramsKey(p: dev.ilha.core.Placement) = "${p.offsetXDp}|${p.topDp}|${typingId != null}|$expandedNow|${prefs.realBlur}"
 
     private fun params(p: dev.ilha.core.Placement): WindowManager.LayoutParams {
         val d = context.resources.displayMetrics.density
@@ -510,6 +521,8 @@ class IslandController(private val context: Context) : IslandView.Listener {
         view = null
         shownId = null
         expandedNow = false
+        lastParamsKey = null
+        NotificationLog.addNote("janela da pílula removida")
         runCatching { wm.removeViewImmediate(v) }
     }
 
@@ -517,6 +530,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
         expandedNow = expanded
         val v = view ?: return
         val p = lastPlacement ?: return
+        lastParamsKey = paramsKey(p)
         runCatching { wm.updateViewLayout(v, params(p)) }
     }
 
@@ -567,7 +581,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
             // Not sent after all: give the pill a little more time, then it goes like any other.
             if (id != null) entries[id]?.let { it.item = it.item.copy(expiresAt = System.currentTimeMillis() + TYPING_GRACE_MS) }
         }
-        lastPlacement?.let { p -> view?.let { v -> runCatching { wm.updateViewLayout(v, params(p)) } } }
+        lastPlacement?.let { p -> view?.let { v -> lastParamsKey = paramsKey(p); runCatching { wm.updateViewLayout(v, params(p)) } } }
     }
 
     override fun onTypingActivity() {
