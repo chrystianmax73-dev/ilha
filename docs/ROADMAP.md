@@ -11,12 +11,16 @@ Registro do que foi decidido, do que está pendente e do que foi descoberto. Atu
 
 ## Decisões tomadas (02/12/2026)
 
-1. **Até 3 atividades ao mesmo tempo**, com deslizar de lado e bolinhas indicando quantas há (a Apple mostra 2; aqui são 3). A de maior prioridade fica na frente; deslizar troca. Está no protótipo.
-2. **Respostas rápidas** em mensagens (botões editáveis, três por padrão), ao segurar a ilha. Resposta digitada fica para depois. Regras: só em apps que oferecem resposta na notificação, nunca em apps de banco, e "ocultar notificação original" desliga a resposta daquela mensagem.
+1. **Até 3 atividades ao mesmo tempo**, trocando por **gesto de deslizar de lado, sem pontinhos** (decisão de 02/12: os pontinhos saíram). A Apple mostra 2; aqui são 3. A de maior prioridade fica na frente.
+2. **Responder pela ilha**: ao segurar a mensagem, aparecem respostas rápidas (editáveis, três por padrão) **e um campo para digitar, com botão de enviar**. Regras: só em apps que oferecem resposta na notificação, nunca em apps de banco, e "ocultar notificação original" desliga a resposta daquela mensagem.
 3. **Contador de mensagens**: várias mensagens do mesmo contato viram "Mãe 3". Conversas diferentes entram na fila das 3 atividades.
-4. **Novos tipos de atividade** (no protótipo, ainda não no app): pedido a caminho, motorista chegando, download e upload, navegação, timer, cronômetro e gravação de tela. Dependem de como o app emissor monta a notificação.
+4. **Ícone do app de origem** em cada aviso (WhatsApp, Instagram, iFood etc.): no app real vem do próprio app instalado, lido pelo nome do pacote. Exige declarar `<queries>` no manifesto para o Android deixar ver os apps instalados.
+5. **Novos tipos de atividade** (no protótipo, ainda não no app): pedido a caminho, motorista chegando, download e upload, navegação, timer, cronômetro e gravação de tela. Dependem de como o app emissor monta a notificação.
 
-Ordem de construção no app, depois da aprovação do protótipo: fila de 3 com deslizar → contador e respostas rápidas → tipos novos, um por vez.
+6. **Estojo dos fones**: animação ao abrir o estojo (tampa abre, fones sobem, anéis de bateria enchem), inspirada no aviso da Apple. Detectar a abertura do estojo no Android só é possível para **AirPods**, lendo os sinais Bluetooth LE que eles emitem (contador de abertura da tampa e bateria esquerda, direita e estojo). Exige permissão de Bluetooth e localização, usa bateria ao escutar e o formato não é oficial. **Pendente: saber qual fone o usuário tem.**
+7. **Como a ilha sabe que um app é o iFood ou o 99 Food**: pelo nome do pacote que publicou a notificação, com uma lista de apps conhecidos e o usuário podendo acrescentar outros. Os textos de cada app (tempo restante, etapa do pedido) precisam ser lidos caso a caso. Proposta: um **registro de diagnóstico local** que guarda, só no aparelho, os campos das notificações de um app para eu ajustar a leitura.
+
+Ordem de construção no app, depois da aprovação do protótipo: fila de 3 com deslizar → contador, respostas rápidas e campo de digitação → ícones dos apps → animação do estojo → tipos novos, um por vez.
 
 ## Descobertas
 
