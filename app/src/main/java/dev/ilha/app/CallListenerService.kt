@@ -226,6 +226,11 @@ class CallListenerService : NotificationListenerService() {
             count > 1 -> getString(R.string.n_new_messages, count)
             else -> getString(R.string.new_message)
         }
+        val reply = if (!prefs.hideOriginalMessage && (prefs.quickReplies || prefs.typedReply)) {
+            findReply(n)?.let { (intent, inputs) ->
+                ReplyInfo(intent, inputs, if (prefs.quickReplies) prefs.replies() else emptyList(), prefs.typedReply)
+            }
+        } else null
         val content = IslandContent(
             id = id,
             kind = ActivityKind.MESSAGE,
@@ -238,11 +243,6 @@ class CallListenerService : NotificationListenerService() {
             open = n.contentIntent,
             reply = reply,
         )
-        val reply = if (!prefs.hideOriginalMessage && (prefs.quickReplies || prefs.typedReply)) {
-            findReply(n)?.let { (intent, inputs) ->
-                ReplyInfo(intent, inputs, if (prefs.quickReplies) prefs.replies() else emptyList(), prefs.typedReply)
-            }
-        } else null
         // Compact first, like the prototype. Touch opens the app; press and hold opens the pill.
         c.post(content, defaultExpanded = false, ttlMs = prefs.screenTime * 1000L, refresh = true)
         // Optional: take the original banner away so it is not shown twice. Its removal must not end the island.
