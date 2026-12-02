@@ -154,7 +154,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         }
 
         val slot = slotWidthDp(next)
-        compactW = placement.cameraWidthDp + 2 * slot
+        compactW = placement.cameraWidthDp + 2 * CAMERA_GAP_DP + 2 * slot
         compactH = placement.cameraHeightDp
         expandedW = Geometry.expandedWidth(appearance.expandedWidthDp, screenWidthDp)
         expandedH = placement.cameraHeightDp + bodyHeight(next)
@@ -439,7 +439,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         return (nameDp + 20f + badge).coerceIn(base, slotLimit())
     }
 
-    private fun slotLimit() = Geometry.compactSlotLimit(placement.cameraWidthDp, appearance.compactMaxWidthDp, appearance.compactSideMarginDp)
+    private fun slotLimit() = Geometry.compactSlotLimit(placement.cameraWidthDp + 2 * CAMERA_GAP_DP, appearance.compactMaxWidthDp, appearance.compactSideMarginDp)
 
     private fun buildCompact(c: IslandContent, slotDp: Float) {
         liveCompactText = null
@@ -447,11 +447,12 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         compactRow.layoutParams = (compactRow.layoutParams as LayoutParams).also { it.width = dp(compactW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
         val slot = dp(slotDp).toInt()
-        val cam = dp(placement.cameraWidthDp).toInt()
-        val message = c.kind == ActivityKind.MESSAGE
-        compactRow.addView(slot(leadingIcon(c, dp(16f).toInt()), slot, if (message) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.CENTER))
+        // The camera zone is the hole plus a little room on each side. The icon and the text are centred in
+        // their own sides, so neither is stuck against the hole and the pill stays balanced around the camera.
+        val cam = dp(placement.cameraWidthDp + 2 * CAMERA_GAP_DP).toInt()
+        compactRow.addView(slot(leadingIcon(c, dp(16f).toInt()), slot, Gravity.CENTER))
         compactRow.addView(View(context), LinearLayout.LayoutParams(cam, 1))
-        compactRow.addView(slot(trailing(c, slot), slot, if (message) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER))
+        compactRow.addView(slot(trailing(c, slot), slot, Gravity.CENTER))
     }
 
     private fun slot(child: View?, width: Int, gravity: Int) = FrameLayout(context).also { f ->
@@ -507,7 +508,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         // The sender's name, small and plain, right of the camera.
         c.kind == ActivityKind.MESSAGE -> LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
             layoutParams = LayoutParams(slotPx - dp(16f).toInt(), LayoutParams.WRAP_CONTENT)
             val room = slotPx - dp(16f).toInt() - (if (c.count > 1) dp(26f).toInt() else 0)
             addView(label(c.title, 12f, Color.WHITE, bold = true).apply { maxWidth = room })
@@ -874,5 +875,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val RED = 0xFFFF453A.toInt()
         val GUIDE_GREY = 0xFF555555.toInt()
         const val OUT_MS = 300L
+        /** Room between the camera hole and the icon on one side and the text on the other. */
+        const val CAMERA_GAP_DP = 6f
     }
 }

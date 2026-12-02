@@ -26,7 +26,7 @@ data class Appearance(
      * The widest the compact pill may get, camera included. Past this it would run over the status bar's
      * own icons (mute, Wi-Fi, signal), so a long name is cut short instead of making the pill wider.
      */
-    val compactMaxWidthDp: Float = 150f,
+    val compactMaxWidthDp: Float = 160f,
     val opacityPercent: Int = 85,
     val screenTimeSeconds: Int = 10,
     val textScalePercent: Int = 100,

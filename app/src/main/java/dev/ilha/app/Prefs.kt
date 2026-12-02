@@ -127,7 +127,7 @@ class Prefs(context: Context) {
         get() = int("exp_w", 296)
         set(v) = put("exp_w", v)
     var compactMax: Int
-        get() = int("compact_max", 150)
+        get() = int("compact_max", 160)
         set(v) = put("compact_max", v)
     var sideMargin: Int
         get() = int("side", 38)
