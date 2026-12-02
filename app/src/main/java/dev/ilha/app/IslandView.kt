@@ -427,11 +427,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val c = content ?: return
         NotificationLog.addNote("toque curto em ${c.kind}, aberta=$expanded")
         if (c.kind == ActivityKind.GUIDE) return
-        // A message opens its app straight away. Music is paused and played by a quick touch (holding opens it).
+        // A first tap opens the pill, a second tap opens the app. Music is paused and played by a quick touch (holding opens it).
         // Everything else opens up first.
-        if (c.kind == ActivityKind.MESSAGE && c.open != null) {
-            listener.onAction(Action.OPEN)
-        } else if (!expanded) {
+        if (!expanded) {
             setExpanded(true)
         } else if (c.open != null) {
             listener.onAction(Action.OPEN)
@@ -448,6 +446,14 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun onLongPress() {
         val c = content ?: return
         if (c.kind == ActivityKind.GUIDE) return
+        // Message: a long press goes straight to typing the reply.
+        if (c.kind == ActivityKind.MESSAGE && c.reply != null) {
+            if (!expanded) setExpanded(true)
+            val f = replyField
+            if (f != null) beginTyping(f)
+            else postDelayed({ replyField?.let { beginTyping(it) } }, 350)
+            return
+        }
         // Music: a long press on the small pill plays or pauses, since a tap opens it.
         if (c.kind == ActivityKind.MUSIC && !expanded && c.media?.playPause != null) {
             if (appearance.haptics) haptic()
