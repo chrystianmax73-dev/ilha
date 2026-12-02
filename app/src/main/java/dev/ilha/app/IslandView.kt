@@ -2,6 +2,7 @@ package dev.ilha.app
 
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
@@ -72,6 +73,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private var curW = 0f
     private var curH = 0f
     private var leaving: Runnable? = null
+    private var outAnimator: ValueAnimator? = null
 
     private val widthSpring = SpringAnimation(FloatValueHolder(0f)).setSpring(spring())
     private val heightSpring = SpringAnimation(FloatValueHolder(0f)).setSpring(spring())
@@ -128,22 +130,50 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         }
     }
 
-    /** Folds the pill back into the camera, then calls [onEnd]. */
+    /**
+     * Folds the pill into the camera hole and fades it, then calls [onEnd].
+     *
+     * The springs are stopped for this. Their overshoot made the pill thinner than the camera before it
+     * vanished, and a fixed timer then removed it while it was still visible: a black capsule that sat there
+     * and popped out. Now the size follows one smooth curve to the real hole size and the pill fades at the end.
+     */
     fun animateOut(onEnd: () -> Unit) {
         if (leaving != null) return
-        val r = Runnable { leaving = null; onEnd() }
+        val r = Runnable { leaving = null; outAnimator = null; onEnd() }
         leaving = r
-        widthSpring.animateToFinalPosition(placement.cameraWidthDp)
-        heightSpring.animateToFinalPosition(placement.cameraHeightDp)
-        compactRow.animate().alpha(0f).setDuration(110).start()
-        expandedColumn.animate().alpha(0f).setStartDelay(0).setDuration(110).start()
+        widthSpring.cancel(); heightSpring.cancel()
+        val hole = (minOf(placement.cameraWidthDp, placement.cameraHeightDp) - 4f).coerceAtLeast(8f)
+        val w0 = curW; val h0 = curH
+        val w1 = dp(hole); val h1 = dp(hole)
+        compactRow.animate().alpha(0f).setStartDelay(0).setDuration(90).start()
+        expandedColumn.animate().alpha(0f).setStartDelay(0).setDuration(90).start()
         animateGlass(0f)
-        postDelayed(r, OUT_MS)
+        outAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = OUT_MS
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { a ->
+                val t = a.animatedFraction
+                curW = w0 + (w1 - w0) * t
+                curH = h0 + (h1 - h0) * t
+                updateCorners()
+                // The last part fades, so nothing is left sitting over the status bar.
+                this@IslandView.alpha = if (t > 0.6f) 1f - (t - 0.6f) / 0.4f else 1f
+                requestLayout()
+            }
+            start()
+        }
+        postDelayed(r, OUT_MS + 20)
     }
 
     fun cancelOut() {
         leaving?.let { removeCallbacks(it) }
         leaving = null
+        outAnimator?.cancel()
+        outAnimator = null
+        alpha = 1f
+        // The springs were stopped mid-way. Give them the size on screen now, or the next move would jump.
+        widthSpring.setStartValue(curW / density)
+        heightSpring.setStartValue(curH / density)
     }
 
     private fun isNight() =
@@ -496,6 +526,6 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val RED = 0xFFFF453A.toInt()
         val GUIDE_GREY = 0xFF555555.toInt()
         const val MAX_SLOT_DP = 120f
-        const val OUT_MS = 260L
+        const val OUT_MS = 300L
     }
 }

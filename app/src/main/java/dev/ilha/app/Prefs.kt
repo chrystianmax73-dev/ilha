@@ -88,7 +88,7 @@ class Prefs(context: Context) {
         get() = int("side", 38)
         set(v) = put("side", v)
     var opacity: Int
-        get() = int("opacity", 72)
+        get() = int("opacity", 86)
         set(v) = put("opacity", v)
     var screenTime: Int
         get() = int("time", 10)
