@@ -44,3 +44,16 @@ Ordem de construção no app, depois da aprovação do protótipo: fila de 3 com
 ## Ideias futuras (cada uma exige desenhar no protótipo primeiro)
 
 Pedido e corrida de app (progresso), download e upload, navegação do Maps, timer e cronômetro, gravação de tela. Dependem de como cada app monta a notificação.
+
+
+## Construído no app (02/12/2026)
+
+Na ordem do roteiro, cada etapa com CI verde e APK assinado:
+
+1. **Fila de até 3 atividades com deslizar**, sem pontinhos. A escolha do usuário vale por 12 s.
+2. **Responder pela ilha**: respostas rápidas (3, editáveis) e campo para digitar, pelo botão "Responder" do próprio app da mensagem. Desligado com "ocultar notificação original".
+3. **Ícone de cada app** e **contador** de mensagens seguidas.
+4. **Estojo dos AirPods Pro**: escuta Bluetooth só com a tela ligada, com a animação da caixinha abrindo. O formato do sinal não é documentado pela Apple e **não foi conferido com AirPods reais**: o registro mostra o que o Bluetooth ouviu.
+5. **Tipos novos**, detectados pelo que a notificação mostra (relógio, barra de progresso, categoria de navegação, tempo de chegada), sem receita por app: timer e cronômetro, download e upload, navegação, pedido e corrida.
+
+Ainda não verificado em aparelho: tudo acima. O registro de diagnóstico (Diagnóstico → Ver registro das notificações) é a ferramenta para acertar o que não passar.
