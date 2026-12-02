@@ -232,7 +232,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     private fun bigIcon(c: IslandContent): View? {
         val round = c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING
-        val drawable: Drawable? = when (c.kind) {
+        val drawable: Drawable = when (c.kind) {
             ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()
             ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()
             ActivityKind.MESSAGE -> c.icon?.constantState?.newDrawable()?.mutate()?.also { it.setTint(Color.WHITE) }

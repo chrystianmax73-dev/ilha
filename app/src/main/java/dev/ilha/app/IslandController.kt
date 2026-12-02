@@ -122,7 +122,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
 
     private fun evaluate() {
         val now = System.currentTimeMillis()
-        entries.values.removeAll { it.item.expiresAt != null && it.item.expiresAt <= now }
+        entries.values.removeAll { e -> e.item.expiresAt?.let { it <= now } == true }
         val picked = Presenter.pick(entries.values.map { it.item }, now)
         val entry = picked?.let { entries[it.id] }
         if (entry == null || !prefs.enabled || !Settings.canDrawOverlays(context)) {
