@@ -19,6 +19,8 @@ object NotificationLog {
 
     @Synchronized
     fun add(pkg: String, category: String?, template: String?, decision: NotifDecision) {
+        // Media players repeat these every second and would push everything else out of the list.
+        if (decision is NotifDecision.Skip && (decision.reason == SkipReason.MEDIA || decision.reason == SkipReason.ONGOING)) return
         val verdict = when (decision) {
             is NotifDecision.Show -> when (decision.kind) {
                 NotifKind.CALL -> "MOSTROU (ligação)"
