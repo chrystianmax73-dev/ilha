@@ -27,4 +27,33 @@ object Presenter {
         items
             .filter { it.expiresAt == null || it.expiresAt > now }
             .maxWithOrNull(compareBy<IslandItem> { it.kind.priority }.thenBy { it.postedAt })
+
+    /** The activities the island can hold at once, best first. The rest wait out of sight. */
+    fun rank(items: Collection<IslandItem>, now: Long, limit: Int = MAX_ACTIVITIES): List<IslandItem> =
+        items
+            .filter { it.expiresAt == null || it.expiresAt > now }
+            .sortedWith(compareByDescending<IslandItem> { it.kind.priority }.thenByDescending { it.postedAt })
+            .take(limit)
+
+    /**
+     * Which of the [ranked] activities is on the pill. The best one, unless the user swiped to another
+     * one recently: that choice is kept for [holdMs], so a new notification does not snatch the pill
+     * from someone who is reading.
+     */
+    fun choose(ranked: List<IslandItem>, manualId: String?, manualAt: Long, now: Long, holdMs: Long = HOLD_MS): IslandItem? {
+        if (manualId != null && now - manualAt < holdMs) ranked.firstOrNull { it.id == manualId }?.let { return it }
+        return ranked.firstOrNull()
+    }
+
+    /** The neighbour of [currentId] in [ranked], wrapping round. Null when there is nothing to swipe to. */
+    fun neighbour(ranked: List<IslandItem>, currentId: String?, direction: Int): IslandItem? {
+        val list = ranked.filter { it.kind != ActivityKind.GUIDE }
+        if (list.size < 2) return null
+        val at = list.indexOfFirst { it.id == currentId }
+        if (at < 0) return list.first()
+        return list[Math.floorMod(at + direction, list.size)]
+    }
+
+    const val MAX_ACTIVITIES = 3
+    const val HOLD_MS = 12_000L
 }

@@ -16,6 +16,8 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.animation.DecelerateInterpolator
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
@@ -43,6 +45,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     interface Listener {
         fun onAction(action: Action)
+        /** The user swiped along the pill. [direction] is 1 for the next activity and -1 for the previous. */
+        fun onSwipe(direction: Int)
         fun onExpandedChanged(expanded: Boolean)
     }
 
@@ -100,19 +104,25 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     /** Shows [next]. A pill already showing the same activity keeps its open or closed state. */
-    fun bind(next: IslandContent, placement: Placement, appearance: Appearance, defaultExpanded: Boolean) {
+    fun bind(
+        next: IslandContent, placement: Placement, appearance: Appearance, defaultExpanded: Boolean,
+        swapDir: Int = 0, keepExpanded: Boolean = false,
+    ) {
         val nightNow = isNight()
+        val hadContent = content != null
         // The controller calls this every poll. Nothing to redo unless something changed.
         if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
 
         val same = content?.id == next.id
+        // Another activity taking the pill that is already here: slide, do not start over from the camera.
+        val swap = !same && swapDir != 0 && hadContent
         content = next
         this.placement = placement
         this.appearance = appearance
         night = nightNow
         if (!same) {
             cancelOut()
-            expanded = defaultExpanded && next.kind != ActivityKind.GUIDE
+            expanded = if (swap && keepExpanded) expanded else defaultExpanded && next.kind != ActivityKind.GUIDE
         }
 
         val slot = slotWidthDp(next)
@@ -123,7 +133,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
         buildCompact(next, slot)
         buildExpanded(next)
-        applyState(animate = same, entrance = !same)
+        applyState(animate = same || swap, entrance = !same && !swap)
+        if (swap) slideIn(swapDir)
         if (!same) {
             listener.onExpandedChanged(expanded)
             if (appearance.haptics && next.kind != ActivityKind.GUIDE) haptic()
@@ -174,6 +185,58 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         // The springs were stopped mid-way. Give them the size on screen now, or the next move would jump.
         widthSpring.setStartValue(curW / density)
         heightSpring.setStartValue(curH / density)
+    }
+
+    private fun slideIn(direction: Int) {
+        val from = dp(26f) * direction
+        for (layer in listOf(compactRow, expandedColumn)) {
+            layer.translationX = from
+            layer.animate().translationX(0f).setDuration(240).setInterpolator(DecelerateInterpolator(2f)).start()
+        }
+    }
+
+    /** A small bounce that says "nothing more that way". */
+    fun nudge(direction: Int) {
+        for (layer in listOf(compactRow, expandedColumn)) {
+            layer.animate().translationX(-direction * dp(6f)).setDuration(80)
+                .withEndAction { layer.animate().translationX(0f).setDuration(160).start() }.start()
+        }
+    }
+
+    private var downX = 0f
+    private var downY = 0f
+    private var swiped = false
+
+    private fun isHorizontalSwipe(e: MotionEvent): Boolean {
+        val dx = e.x - downX
+        val dy = e.y - downY
+        return Math.abs(dx) > dp(36f) && Math.abs(dx) > 1.5f * Math.abs(dy)
+    }
+
+    // A swipe may start on a button, so the pill takes the gesture over once it is clearly sideways.
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false }
+            MotionEvent.ACTION_MOVE -> if (!swiped && isHorizontalSwipe(e)) return true
+        }
+        return super.onInterceptTouchEvent(e)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (!swiped && isHorizontalSwipe(e)) {
+                swiped = true
+                // End the press, so it is neither a tap nor a long press.
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(cancel)
+                cancel.recycle()
+                listener.onSwipe(if (e.x < downX) 1 else -1)
+                return true
+            }
+        }
+        if (swiped) return true
+        return super.onTouchEvent(e)
     }
 
     private fun isNight() =

@@ -53,6 +53,12 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private var lastPlacement: dev.ilha.core.Placement? = null
     private var expandedNow = false
 
+    /** What the user swiped to, and which way, so the pill slides instead of starting over. */
+    private var manualId: String? = null
+    private var manualAt = 0L
+    private var pendingSwap = 0
+    private var pendingKeep = false
+
     private val poll = object : Runnable {
         override fun run() {
             evaluate()
@@ -88,6 +94,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
     fun contains(id: String) = entries.containsKey(id)
 
     fun remove(id: String) {
+        if (manualId == id) manualId = null
         if (entries.remove(id) != null) evaluate()
     }
 
@@ -156,7 +163,9 @@ class IslandController(private val context: Context) : IslandView.Listener {
         val now = System.currentTimeMillis()
         syncCallStates()
         entries.values.removeAll { e -> e.item.expiresAt?.let { it <= now } == true }
-        val picked = Presenter.pick(entries.values.map { it.item }, now)
+        if (manualId != null && !entries.containsKey(manualId)) manualId = null
+        val ranked = Presenter.rank(entries.values.map { it.item }, now)
+        val picked = Presenter.choose(ranked, manualId, manualAt, now)
         val entry = picked?.let { entries[it.id] }
         if (entry == null) {
             // Nothing left to show: fold back into the camera.
@@ -217,9 +226,13 @@ class IslandController(private val context: Context) : IslandView.Listener {
             view = created
         }
         runCatching { wm.updateViewLayout(v, params(placement)) }
-        // A different winner starts fresh; the same one only has its text or settings refreshed.
-        if (shownId != entry.item.id) shownId = null
-        v.bind(entry.content, placement, appearance, entry.defaultExpanded)
+        // Another activity taking over a pill that is already on screen slides in. A swipe keeps the pill open
+        // or closed as it was. A pill that was not there starts from the camera.
+        val swapping = shownId != null && shownId != entry.item.id
+        val swapDir = if (swapping) (if (pendingSwap != 0) pendingSwap else 1) else 0
+        val keep = swapping && pendingKeep
+        pendingSwap = 0; pendingKeep = false
+        v.bind(entry.content, placement, appearance, entry.defaultExpanded, swapDir, keep)
         entry.expandNow?.let { v.requestExpanded(it); entry.expandNow = null }
         shownId = entry.item.id
     }
@@ -296,6 +309,19 @@ class IslandController(private val context: Context) : IslandView.Listener {
     }
 
     private fun current(): IslandContent? = shownId?.let { entries[it]?.content }
+
+    /** A swipe on the pill: go to the next or the previous activity, or nudge if there is only one. */
+    override fun onSwipe(direction: Int) {
+        val now = System.currentTimeMillis()
+        val ranked = Presenter.rank(entries.values.map { it.item }, now)
+        val next = Presenter.neighbour(ranked, shownId, direction)
+        if (next == null) { view?.nudge(direction); return }
+        manualId = next.id
+        manualAt = now
+        pendingSwap = direction
+        pendingKeep = true
+        evaluate()
+    }
 
     override fun onAction(action: IslandView.Action) {
         val c = current() ?: return
