@@ -597,6 +597,20 @@ class IslandController(private val context: Context) : IslandView.Listener {
         current()?.media?.seekTo?.invoke(positionMs)
     }
 
+    /** One of the app's own Pause or Stop buttons, pressed on the pill. */
+    override fun onLiveButton(index: Int) {
+        val c = current() ?: return
+        val button = c.buttons.getOrNull(index) ?: return
+        if (c.id.startsWith("sim-")) {
+            toast("Teste: ${button.label}")
+            if (button.kind == ButtonKind.STOP) remove(c.id)
+            return
+        }
+        send(button.intent)
+        // Stopping ends it: do not wait for the app to take its notification away.
+        if (button.kind == ButtonKind.STOP) remove(c.id)
+    }
+
     override fun onAction(action: IslandView.Action) {
         val c = current() ?: return
         val simulated = c.id.startsWith("sim-")
