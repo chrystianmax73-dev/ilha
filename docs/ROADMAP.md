@@ -93,3 +93,4 @@ Ainda **não** construído no app.
 - Toque na pílula de música abre o painel (antes: play/pause). Segurar na pílula pequena = play/pause. Arrastar para baixo abre, para cima fecha.
 - Mensagem: toque curto expande (segundo toque abre o app); toque longo expande e já abre o teclado para responder.
 - Nome do remetente voltou ao lado do ícone na pílula compacta de mensagem (cortado pelo limite de largura).
+- Mensagens saem da pílula no tempo configurado mas ficam 5 min na fila: arrastar para os lados na música as traz de volta.

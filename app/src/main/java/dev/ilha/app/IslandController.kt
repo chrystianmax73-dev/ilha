@@ -105,7 +105,14 @@ class IslandController(private val context: Context) : IslandView.Listener {
         val now = System.currentTimeMillis()
         val old = entries[content.id]
         // An update keeps its place in the queue and its clock; only new activities start fresh.
-        val item = IslandItem(content.id, content.kind, old?.item?.postedAt ?: now, if (old == null || refresh) ttlMs?.let { now + it } else old.item.expiresAt)
+        val fresh = old == null || refresh
+        // A message leaves the pill after its time on screen, but stays in the queue for a while: swiping brings it back.
+        val shelf = if (content.kind == ActivityKind.MESSAGE && ttlMs != null) maxOf(ttlMs, MESSAGE_SHELF_MS) else ttlMs
+        val item = IslandItem(
+            content.id, content.kind, old?.item?.postedAt ?: now,
+            if (fresh) shelf?.let { now + it } else old.item.expiresAt,
+            if (fresh) (if (shelf != ttlMs) ttlMs?.let { now + it } else null) else old.item.showUntil,
+        )
         entries[content.id] = Entry(item, content, defaultExpanded)
         content.collapseAfterMs?.let { ms ->
             handler.postDelayed({ if (shownId == content.id) view?.requestExpanded(false) }, ms)
@@ -692,6 +699,8 @@ class IslandController(private val context: Context) : IslandView.Listener {
         private const val BUBBLE_DP = 26f
         private const val TYPING_IDLE_MS = 30_000L
         private const val TYPING_GRACE_MS = 8_000L
+        /** How long a message waits in the queue after leaving the pill, so a swipe can bring it back. */
+        private const val MESSAGE_SHELF_MS = 5 * 60_000L
         private const val REPLY_SHOWN_MS = 1_700L
     }
 }

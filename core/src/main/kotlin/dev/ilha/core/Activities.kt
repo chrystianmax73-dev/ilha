@@ -26,6 +26,8 @@ data class IslandItem(
     val postedAt: Long,
     /** Epoch millis when it should disappear by itself, or null if it stays until its source ends it. */
     val expiresAt: Long? = null,
+    /** Epoch millis after which it is no longer put on the pill by itself, but stays in the queue until [expiresAt]. */
+    val showUntil: Long? = null,
 )
 
 object Presenter {
@@ -49,7 +51,7 @@ object Presenter {
      */
     fun choose(ranked: List<IslandItem>, manualId: String?, manualAt: Long, now: Long, holdMs: Long = HOLD_MS): IslandItem? {
         if (manualId != null && now - manualAt < holdMs) ranked.firstOrNull { it.id == manualId }?.let { return it }
-        return ranked.firstOrNull()
+        return ranked.firstOrNull { it.showUntil == null || it.showUntil > now }
     }
 
     /** The neighbour of [currentId] in [ranked], wrapping round. Null when there is nothing to swipe to. */

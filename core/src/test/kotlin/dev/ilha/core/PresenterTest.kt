@@ -74,4 +74,14 @@ class PresenterTest {
         val ranked = listOf(item("g", ActivityKind.GUIDE, 9), item("a", ActivityKind.CALL, 1))
         assertEquals(null, Presenter.neighbour(ranked, "a", 1))
     }
+
+    @Test fun messagePastItsTimeStaysSwipeableButIsNotShown() {
+        val msg = IslandItem("m", ActivityKind.MESSAGE, 0, expiresAt = 300_000, showUntil = 10_000)
+        val music = IslandItem("mu", ActivityKind.MUSIC, 0)
+        val ranked = Presenter.rank(listOf(msg, music), 20_000)
+        assertEquals(listOf("m", "mu"), ranked.map { it.id })
+        assertEquals("mu", Presenter.choose(ranked, null, 0, 20_000)?.id)
+        assertEquals("m", Presenter.neighbour(ranked, "mu", 1)?.id)
+        assertNull(Presenter.choose(listOf(msg), null, 0, 20_000))
+    }
 }
