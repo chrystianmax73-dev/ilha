@@ -172,9 +172,8 @@ class MainActivity : Activity() {
             slider(c, "Deslocamento horizontal", -40, 40, { prefs.camOffsetX }, { prefs.camOffsetX = it }, " dp")
         })
 
-        if (prefs.developerMode) column.addView(card("Diagnóstico (modo desenvolvedor)") { c ->
-            toggle(c, "Modo desenvolvedor", true) { if (!it) { prefs.developerMode = false; recreate() } }
-            note(c, "Mostra as últimas notificações que a ilha viu e por que cada uma passou ou não. Só guarda o nome do app e a categoria, nunca o texto. Se uma notificação não aparecer, abra isto e me mande a cópia.")
+        column.addView(card("Diagnóstico") { c ->
+            note(c, "Mostra as últimas notificações que a ilha viu e por que cada uma passou ou não. Só guarda o nome do app e a categoria, nunca o texto. Também mostra os toques que a pílula recebeu. Se algo não funcionar, abra isto e me mande a cópia.")
             c.addView(Button(this).apply {
                 text = "Ver registro das notificações"
                 setTextColor(Color.WHITE)
