@@ -68,3 +68,19 @@ Ainda **não** construído no app. Só será construído depois que o usuário a
 - **Música, expandida:** barra de progresso da faixa com tempo decorrido e restante (toque para mudar a posição), capa que "respira" enquanto toca e encolhe ao pausar, ícone de tocar e pausar que se transforma, e troca de faixa com deslize.
 - **Música, pausada:** a ilha fica fixa um tempo (8 s), depois vira um **botão redondo ao lado da pílula**, com a capa e um anel de progresso. Um toque nele retoma. Fica por 3 minutos (ajustável); segurar o botão o remove.
   - No app isso será uma segunda janela de sobreposição, sujeita às mesmas regras de sumir na horizontal e sobre apps de banco.
+
+
+## Construído em 02/12/2026 (aprovado pelo usuário)
+
+- Música: toque rápido pausa e retoma; pausada, a ilha fica fixa e vira um botão redondo ao lado (segunda janela); barra de progresso da faixa com seek, cor tirada da capa e animações. Regras de tempo e posição no core (94 testes).
+- Fones e carro: só títulos curtos ("Fones conectados", "Fones desconectados"), sem o nome técnico do aparelho nem segunda linha.
+- Responder pela ilha: uma só opção; ao enviar, a ilha só fecha, sem aviso. A busca do botão de responder agora olha quatro lugares e o diagnóstico diz por que um app não ofereceu (investigação das mensagens de grupo do WhatsApp, ainda não confirmada em aparelho).
+- Diagnóstico escondido atrás do modo desenvolvedor (tocar sete vezes no nome do app).
+
+## Em avaliação no protótipo (depois do teste de 02/12/2026)
+
+Ainda **não** construído no app.
+
+- **Barra de progresso da música**, três estilos (brilho, onda, colunas), todos com a cor da capa e um brilho de fundo tingido por ela. A altura das colunas é decorativa: o Android não entrega o som.
+- **Capa animada (Canvas do Spotify): não dá.** O Android só entrega uma imagem estática da capa. O movimento vem de efeitos feitos a partir dela.
+- **Ícones do sistema na barra de status:** a pílula com ícone e nome cobre os ícones de notificação do sistema (a Samsung os desenha acima da ilha e não dá para escondê-los). Medido no simulador: com 3 ícones e o chip de mídia, os ícones chegam a 156 dp do canto e a pílula começa em 126 dp (encosta 30 dp); só com o ícone ela começa em 164 dp (folga de 8 dp). Duas saídas, combináveis: limitar os ícones nas configurações do sistema e/ou o compacto só com o ícone, com o nome ao expandir.
