@@ -248,6 +248,11 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         }
     }
 
+    /** Opens or closes the pill from outside, for example when a call starts ringing. */
+    fun requestExpanded(value: Boolean) {
+        if (expanded != value && content?.kind != ActivityKind.GUIDE) setExpanded(value)
+    }
+
     private fun onLongPress() {
         val c = content ?: return
         if (c.kind == ActivityKind.GUIDE) return

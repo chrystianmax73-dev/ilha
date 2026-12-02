@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -32,11 +33,15 @@ import dev.ilha.core.VisibilityPolicy
  * Otherwise it is removed from the WindowManager, so nothing is left on screen for another app to see.
  */
 class IslandController(private val context: Context) : IslandView.Listener {
-    private class Entry(val item: IslandItem, var content: IslandContent, val defaultExpanded: Boolean)
+    private class Entry(val item: IslandItem, var content: IslandContent, val defaultExpanded: Boolean) {
+        /** Set when the island should open or close on its own, for instance when a call starts ringing. */
+        var expandNow: Boolean? = null
+    }
 
     private val wm = context.getSystemService(WindowManager::class.java)
     private val dm = context.getSystemService(DisplayManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
+    private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = Prefs(context)
     private val foreground = ForegroundApp(context)
     private val handler = Handler(Looper.getMainLooper())
@@ -129,6 +134,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
 
     private fun evaluate() {
         val now = System.currentTimeMillis()
+        syncCallStates()
         entries.values.removeAll { e -> e.item.expiresAt?.let { it <= now } == true }
         val picked = Presenter.pick(entries.values.map { it.item }, now)
         val entry = picked?.let { entries[it.id] }
@@ -156,6 +162,30 @@ class IslandController(private val context: Context) : IslandView.Listener {
         if (allowed) show(entry) else detach()
     }
 
+    /**
+     * Decides ringing or answered from the phone's audio mode. The dialer's notification cannot be trusted
+     * for this: some dialers (Samsung's among them) give neither the call type nor a titled Answer button,
+     * which used to make a ringing call look like one already in progress, with no Answer button.
+     */
+    private fun syncCallStates() {
+        val mode = audio.mode
+        for (e in entries.values) {
+            val call = e.content.call ?: continue
+            if (e.content.id.startsWith("sim-")) continue
+            val kind = when (mode) {
+                AudioManager.MODE_RINGTONE -> CallKind.INCOMING
+                AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> CallKind.ONGOING
+                else -> call.kind
+            }
+            if (kind == call.kind) continue
+            e.content = e.content.copy(
+                call = call.copy(kind = kind),
+                subtitle = context.getString(if (kind == CallKind.INCOMING) R.string.call_incoming else R.string.call_ongoing),
+            )
+            e.expandNow = kind == CallKind.INCOMING
+        }
+    }
+
     private fun show(entry: Entry) {
         val appearance = prefs.appearance()
         val placement = Geometry.placement(appearance.calibration, cutout(), screenWidthDp())
@@ -170,6 +200,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
         // A different winner starts fresh; the same one only has its text or settings refreshed.
         if (shownId != entry.item.id) shownId = null
         v.bind(entry.content, placement, appearance, entry.defaultExpanded)
+        entry.expandNow?.let { v.requestExpanded(it); entry.expandNow = null }
         shownId = entry.item.id
     }
 
