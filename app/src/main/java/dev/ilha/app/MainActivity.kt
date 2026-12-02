@@ -67,6 +67,8 @@ class MainActivity : Activity() {
             toggle(c, "Música na ilha", prefs.showMusic) { prefs.showMusic = it }
             toggle(c, "Mensagens na ilha", prefs.showMessages) { prefs.showMessages = it }
             toggle(c, "Aviso ao ligar o carregador", prefs.showCharging) { prefs.showCharging = it }
+            toggle(c, "Mostrar o texto da mensagem (privacidade: desligado)", prefs.showMessageText) { prefs.showMessageText = it }
+            note(c, "Desligado, a ilha mostra só o ícone do app e o nome de quem escreveu. Segure a ilha para expandir.")
             toggle(c, "Ocultar a notificação original da mensagem", prefs.hideOriginalMessage) { prefs.hideOriginalMessage = it }
             note(c, "Ocultar a original tira o banner do app. A mensagem some da bandeja depois de mostrada na ilha.")
             note(c, "Outros apps para esconder (nomes de pacote, separados por vírgula):")
@@ -83,7 +85,9 @@ class MainActivity : Activity() {
         })
 
         column.addView(card("3. Aparência") { c ->
-            slider(c, "Opacidade do expandido", 30, 100, { prefs.opacity }, { prefs.opacity = it }, "%")
+            toggle(c, "Desfoque real do fundo (experimental)", prefs.realBlur) { prefs.realBlur = it; refresh() }
+            note(c, "Só no Android 12 ou mais novo. Pode deixar os cantos quadrados; desligue se ficar estranho.")
+            slider(c, "Opacidade do vidro", 30, 100, { prefs.opacity }, { prefs.opacity = it }, "%")
             slider(c, "Tempo na tela", 3, 20, { prefs.screenTime }, { prefs.screenTime = it }, " s")
             slider(c, "Tamanho do texto", 80, 140, { prefs.textScale }, { prefs.textScale = it }, "%")
             slider(c, "Largura da ilha expandida", 220, 380, { prefs.expandedWidth }, { prefs.expandedWidth = it }, " dp")

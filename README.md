@@ -11,9 +11,23 @@ Uma "ilha" no topo da tela do Android, no estilo da Dynamic Island, escrita em K
 
 ## Como instalar
 
-1. Na aba **Actions** do GitHub, abra a última execução verde e baixe `ilha-debug-apk`.
-2. Instale o `app-debug.apk` (permita "instalar apps desconhecidos").
+1. Na aba **Actions** do GitHub, abra a última execução verde e baixe `ilha-apk`.
+2. Instale o APK (permita "instalar apps desconhecidos").
 3. Abra o app e conceda as permissões da tela. Use "Simular ligação" para testar.
+
+## Assinatura (para atualizar sem desinstalar)
+
+O Android só aceita atualizar um app se o APK novo for assinado com a **mesma chave** do instalado. Sem chave fixa, cada build do CI usa uma chave descartável e a atualização falha.
+
+1. Gere uma chave uma vez (`keytool -genkeypair -keystore ilha-release.jks -alias ilha -keyalg RSA -keysize 4096 -validity 36500`) e **guarde o arquivo e a senha em lugar seguro**. Se perder, não dá mais para atualizar o app já instalado.
+2. No GitHub: Settings → Secrets and variables → Actions → New repository secret. Crie quatro:
+   - `ILHA_KEYSTORE_BASE64`: o arquivo `.jks` em base64 (`base64 -w0 ilha-release.jks`)
+   - `ILHA_KEYSTORE_PASSWORD`
+   - `ILHA_KEY_ALIAS`
+   - `ILHA_KEY_PASSWORD`
+3. A partir daí o CI gera o APK assinado (`ilha-apk`) e o número de versão sobe a cada execução.
+
+A chave nunca entra no repositório (`*.jks` está no `.gitignore`).
 
 ## Estrutura
 

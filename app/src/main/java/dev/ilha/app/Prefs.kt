@@ -43,6 +43,15 @@ class Prefs(context: Context) {
         get() = bool("hide_original", false)
         set(v) = put("hide_original", v)
 
+    /** Off by default: the island shows only who wrote, never what they wrote. */
+    var showMessageText: Boolean
+        get() = bool("message_text", false)
+        set(v) = put("message_text", v)
+
+    var realBlur: Boolean
+        get() = bool("real_blur", false)
+        set(v) = put("real_blur", v)
+
     var showGuide: Boolean
         get() = bool("guide", false)
         set(v) = put("guide", v)
@@ -75,7 +84,7 @@ class Prefs(context: Context) {
         get() = int("side", 38)
         set(v) = put("side", v)
     var opacity: Int
-        get() = int("opacity", 85)
+        get() = int("opacity", 72)
         set(v) = put("opacity", v)
     var screenTime: Int
         get() = int("time", 10)

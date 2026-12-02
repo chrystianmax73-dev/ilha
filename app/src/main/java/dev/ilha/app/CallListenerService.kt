@@ -123,7 +123,8 @@ class CallListenerService : NotificationListenerService() {
             id = sbn.key,
             kind = ActivityKind.MESSAGE,
             title = sender.ifBlank { text.orEmpty() },
-            subtitle = if (sender.isBlank()) null else text,
+            // Privacy: the text is shown only when the user turned that on.
+            subtitle = if (prefs.showMessageText) (if (sender.isBlank()) null else text) else getString(R.string.new_message),
             icon = icon,
             open = n.contentIntent,
         )

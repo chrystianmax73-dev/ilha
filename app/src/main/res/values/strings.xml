@@ -5,4 +5,6 @@
     <string name="call_ongoing">Em chamada</string>
     <string name="answer">Atender</string>
     <string name="decline">Recusar</string>
+    <string name="new_message">Nova mensagem</string>
+    <string name="output">Saída de áudio</string>
 </resources>

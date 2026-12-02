@@ -1,12 +1,18 @@
 package dev.ilha.app
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PorterDuff
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.text.TextPaint
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -27,19 +33,27 @@ import dev.ilha.core.Placement
 /**
  * The pill. It is the root of the overlay window and the window wraps it,
  * so the area around the pill never takes touches from the app underneath.
+ *
+ * It starts as the camera cut-out and grows sideways. Compact stays solid black so it blends with the
+ * camera. Expanded turns to glass that follows the system theme, light or dark.
  */
 class IslandView(context: Context, private val listener: Listener) : FrameLayout(context) {
-    enum class Action { ANSWER, DECLINE, OPEN, PREVIOUS, PLAY_PAUSE, NEXT }
+    enum class Action { ANSWER, DECLINE, OPEN, PREVIOUS, PLAY_PAUSE, NEXT, OUTPUT }
 
     interface Listener {
         fun onAction(action: Action)
+        fun onExpandedChanged(expanded: Boolean)
     }
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
     private val screenWidthDp = resources.displayMetrics.widthPixels / density
 
-    private val pill = GradientDrawable().apply { setColor(Color.BLACK) }
+    private val pill = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, Color.BLACK),
+    )
+    private var glass = 0f
+    private var glassAnimator: ValueAnimator? = null
 
     private val compactRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
     private val expandedColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -47,6 +61,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private var content: IslandContent? = null
     private var placement = Placement(89f, 20f, 7f, 0f)
     private var appearance = Appearance()
+    private var night = true
     private var expanded = false
 
     private var compactW = 165f
@@ -56,6 +71,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     private var curW = 0f
     private var curH = 0f
+    private var leaving: Runnable? = null
 
     private val widthSpring = SpringAnimation(FloatValueHolder(0f)).setSpring(spring())
     private val heightSpring = SpringAnimation(FloatValueHolder(0f)).setSpring(spring())
@@ -77,42 +93,93 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             updateCorners()
             requestLayout()
         }
-        setOnClickListener { onBodyTap() }
+        setOnClickListener { onTap() }
+        setOnLongClickListener { onLongPress(); true }
     }
 
     /** Shows [next]. A pill already showing the same activity keeps its open or closed state. */
     fun bind(next: IslandContent, placement: Placement, appearance: Appearance, defaultExpanded: Boolean) {
+        val nightNow = isNight()
+        // The controller calls this every poll. Nothing to redo unless something changed.
+        if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
+
         val same = content?.id == next.id
         content = next
         this.placement = placement
         this.appearance = appearance
-        if (!same) expanded = defaultExpanded && next.kind != ActivityKind.GUIDE
+        night = nightNow
+        if (!same) {
+            cancelOut()
+            expanded = defaultExpanded && next.kind != ActivityKind.GUIDE
+        }
 
-        compactW = Geometry.compactWidth(placement, appearance.compactSideMarginDp)
+        val slot = slotWidthDp(next)
+        compactW = placement.cameraWidthDp + 2 * slot
         compactH = placement.cameraHeightDp
         expandedW = Geometry.expandedWidth(appearance.expandedWidthDp, screenWidthDp)
         expandedH = placement.cameraHeightDp + bodyHeight(next.kind)
 
-        buildCompact(next)
+        buildCompact(next, slot)
         buildExpanded(next)
-        applyLook(next)
-        applyState(animate = same)
-        if (!same && appearance.haptics && next.kind != ActivityKind.GUIDE) {
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        applyState(animate = same, entrance = !same)
+        if (!same) {
+            listener.onExpandedChanged(expanded)
+            if (appearance.haptics && next.kind != ActivityKind.GUIDE) haptic()
         }
     }
 
-    private fun applyLook(c: IslandContent) {
-        val guide = c.kind == ActivityKind.GUIDE
-        val alpha = if (expanded) (appearance.opacityPercent * 255 / 100) else 255
-        val colour = if (guide) 0xFF555555.toInt() else Color.BLACK
-        pill.setColor(if (guide) colour else Color.argb(alpha, 0, 0, 0))
+    /** Folds the pill back into the camera, then calls [onEnd]. */
+    fun animateOut(onEnd: () -> Unit) {
+        if (leaving != null) return
+        val r = Runnable { leaving = null; onEnd() }
+        leaving = r
+        widthSpring.animateToFinalPosition(placement.cameraWidthDp)
+        heightSpring.animateToFinalPosition(placement.cameraHeightDp)
+        compactRow.animate().alpha(0f).setDuration(110).start()
+        expandedColumn.animate().alpha(0f).setStartDelay(0).setDuration(110).start()
+        animateGlass(0f)
+        postDelayed(r, OUT_MS)
     }
 
-    private fun applyState(animate: Boolean) {
+    fun cancelOut() {
+        leaving?.let { removeCallbacks(it) }
+        leaving = null
+    }
+
+    private fun isNight() =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun haptic() { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+
+    // ---- state
+
+    private fun applyState(animate: Boolean, entrance: Boolean) {
         val w = if (expanded) expandedW else compactW
         val h = if (expanded) expandedH else compactH
-        compactRow.animate().alpha(if (expanded) 0f else 1f).setDuration(160).start()
+        val guide = content?.kind == ActivityKind.GUIDE
+
+        if (entrance) {
+            // Start as the camera cut-out and grow sideways from it.
+            curW = dp(placement.cameraWidthDp); curH = dp(placement.cameraHeightDp)
+            widthSpring.cancel(); heightSpring.cancel()
+            widthSpring.setStartValue(placement.cameraWidthDp); heightSpring.setStartValue(placement.cameraHeightDp)
+            updateCorners(); requestLayout()
+            widthSpring.animateToFinalPosition(w)
+            heightSpring.animateToFinalPosition(h)
+            compactRow.alpha = 0f
+            compactRow.animate().alpha(if (expanded) 0f else 1f).setStartDelay(90).setDuration(180).start()
+        } else if (animate && curW > 0f) {
+            widthSpring.animateToFinalPosition(w)
+            heightSpring.animateToFinalPosition(h)
+            compactRow.animate().alpha(if (expanded) 0f else 1f).setStartDelay(0).setDuration(160).start()
+        } else {
+            widthSpring.cancel(); heightSpring.cancel()
+            curW = dp(w); curH = dp(h)
+            widthSpring.setStartValue(w); heightSpring.setStartValue(h)
+            compactRow.alpha = if (expanded) 0f else 1f
+            updateCorners(); requestLayout()
+        }
+
         if (expanded) {
             expandedColumn.visibility = VISIBLE
             expandedColumn.animate().alpha(1f).setStartDelay(60).setDuration(200).start()
@@ -121,16 +188,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             expandedColumn.animate().alpha(0f).setStartDelay(0).setDuration(140)
                 .withEndAction { if (!expanded) expandedColumn.visibility = INVISIBLE }.start()
         }
-        if (animate && curW > 0f) {
-            widthSpring.animateToFinalPosition(w)
-            heightSpring.animateToFinalPosition(h)
-        } else {
-            widthSpring.cancel(); heightSpring.cancel()
-            curW = dp(w); curH = dp(h)
-            widthSpring.setStartValue(w); heightSpring.setStartValue(h)
-            updateCorners()
-            requestLayout()
-        }
+        if (guide) setGlassNow(0f) else if (animate || entrance) animateGlass(if (expanded) 1f else 0f) else setGlassNow(if (expanded) 1f else 0f)
     }
 
     private fun updateCorners() {
@@ -138,65 +196,133 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         invalidateOutline()
     }
 
-    private fun onBodyTap() {
+    // ---- glass
+
+    private fun animateGlass(target: Float) {
+        glassAnimator?.cancel()
+        glassAnimator = ValueAnimator.ofFloat(glass, target).apply {
+            duration = 240
+            addUpdateListener { setGlassNow(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    /** [f] is 0 for solid black (compact) and 1 for full glass (expanded). */
+    private fun setGlassNow(f: Float) {
+        glass = f
+        if (content?.kind == ActivityKind.GUIDE) {
+            pill.colors = intArrayOf(GUIDE_GREY, GUIDE_GREY)
+            pill.setStroke(0, 0)
+            return
+        }
+        val a = appearance.opacityPercent / 100f
+        val top = if (night) argb(a * 0.95f, 58, 58, 68) else argb(a, 255, 255, 255)
+        val bottom = if (night) argb(a * 0.80f, 18, 18, 24) else argb(a * 0.88f, 232, 232, 240)
+        val ev = ArgbEvaluator()
+        pill.colors = intArrayOf(ev.evaluate(f, Color.BLACK, top) as Int, ev.evaluate(f, Color.BLACK, bottom) as Int)
+        // A thin bright edge is what makes it read as glass rather than a grey box.
+        val edge = if (night) 0x55FFFFFF else 0x44000000
+        pill.setStroke(dp(1f).toInt(), (ev.evaluate(f, 0x00000000, edge) as Int))
+    }
+
+    private fun argb(a: Float, r: Int, g: Int, b: Int) = Color.argb((a.coerceIn(0f, 1f) * 255).toInt(), r, g, b)
+
+    private val textPrimary get() = if (night) Color.WHITE else 0xFF111114.toInt()
+    private val textSecondary get() = if (night) 0xFFC4C4CC.toInt() else 0xFF55555E.toInt()
+    private val tileColour get() = if (night) 0x33FFFFFF else 0x14000000
+
+    // ---- touch
+
+    private fun onTap() {
         val c = content ?: return
         if (c.kind == ActivityKind.GUIDE) return
-        if (!expanded) {
-            expanded = true
-            applyLook(c)
-            applyState(animate = true)
-            if (appearance.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        // A message opens its app straight away. Everything else opens up first.
+        if (c.kind == ActivityKind.MESSAGE && c.open != null) {
+            listener.onAction(Action.OPEN)
+        } else if (!expanded) {
+            setExpanded(true)
         } else if (c.open != null) {
             listener.onAction(Action.OPEN)
         } else {
-            expanded = false
-            applyLook(c)
-            applyState(animate = true)
+            setExpanded(false)
         }
     }
 
-    // ---- compact: [icon] [camera gap] [indicator]
+    private fun onLongPress() {
+        val c = content ?: return
+        if (c.kind == ActivityKind.GUIDE) return
+        setExpanded(!expanded)
+    }
 
-    private fun buildCompact(c: IslandContent) {
+    private fun setExpanded(value: Boolean) {
+        expanded = value
+        applyState(animate = true, entrance = false)
+        listener.onExpandedChanged(value)
+        if (appearance.haptics) haptic()
+    }
+
+    // ---- compact: [icon] [camera] [indicator]
+
+    /** Side room in the compact pill. A message needs more, to fit the sender's name. */
+    private fun slotWidthDp(c: IslandContent): Float {
+        val base = appearance.compactSideMarginDp
+        if (c.kind != ActivityKind.MESSAGE) return base
+        val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
+        val nameDp = paint.measureText(c.title) / density
+        // Both sides get the same room so the camera stays in the middle of the pill.
+        return (nameDp + 20f).coerceIn(base, MAX_SLOT_DP)
+    }
+
+    private fun buildCompact(c: IslandContent, slotDp: Float) {
         compactRow.removeAllViews()
         compactRow.layoutParams = (compactRow.layoutParams as LayoutParams).also { it.width = dp(compactW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
-        val side = dp(appearance.compactSideMarginDp).toInt()
+        val slot = dp(slotDp).toInt()
         val cam = dp(placement.cameraWidthDp).toInt()
-        compactRow.addView(slot(leadingIcon(c, dp(16f).toInt()), side))
+        val message = c.kind == ActivityKind.MESSAGE
+        compactRow.addView(slot(leadingIcon(c, dp(16f).toInt()), slot, if (message) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.CENTER))
         compactRow.addView(View(context), LinearLayout.LayoutParams(cam, 1))
-        compactRow.addView(slot(trailing(c), side))
+        compactRow.addView(slot(trailing(c, slot), slot, if (message) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER))
     }
 
-    private fun slot(child: View?, width: Int) = FrameLayout(context).also { f ->
-        if (child != null) f.addView(child, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+    private fun slot(child: View?, width: Int, gravity: Int) = FrameLayout(context).also { f ->
+        if (child != null) {
+            val lp = LayoutParams(child.layoutParams?.width ?: LayoutParams.WRAP_CONTENT, child.layoutParams?.height ?: LayoutParams.WRAP_CONTENT, gravity)
+            lp.marginStart = dp(8f).toInt(); lp.marginEnd = dp(8f).toInt()
+            f.addView(child, lp)
+        }
         f.layoutParams = LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.MATCH_PARENT)
     }
 
-    private fun leadingIcon(c: IslandContent, size: Int): View? {
-        val drawable: Drawable? = when (c.kind) {
-            ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()?.also { it.setTint(GREEN) }
-            ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()?.also { it.setTint(GREEN) }
-            ActivityKind.MESSAGE -> c.icon?.constantState?.newDrawable()?.mutate()?.also { it.setTint(Color.WHITE) }
-            else -> c.icon?.constantState?.newDrawable()?.mutate()
-        }
-        return ImageView(context).apply {
-            setImageDrawable(drawable)
-            layoutParams = LayoutParams(size, size)
-            if (c.kind == ActivityKind.MUSIC) {
-                clipToOutline = true
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(4f))
-                }
+    private fun appIcon(c: IslandContent): Drawable? = when (c.kind) {
+        ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()?.also { it.setTint(GREEN) }
+        ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()?.also { it.setTint(GREEN) }
+        // Small icons are one-colour shapes meant to be tinted. A chat bubble stands in when there is none.
+        ActivityKind.MESSAGE -> (c.icon?.constantState?.newDrawable() ?: context.getDrawable(android.R.drawable.sym_action_chat))
+            ?.mutate()?.also { it.setTint(Color.WHITE) }
+        else -> c.icon?.constantState?.newDrawable()?.mutate()
+    }
+
+    private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
+        setImageDrawable(appIcon(c))
+        layoutParams = LayoutParams(size, size)
+        if (c.kind == ActivityKind.MUSIC) {
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(4f))
             }
         }
     }
 
-    private fun trailing(c: IslandContent): View? = when {
+    private fun trailing(c: IslandContent, slotPx: Int): View? = when {
         c.kind == ActivityKind.MUSIC -> EqualizerView(context).also { it.layoutParams = LayoutParams(dp(14f).toInt(), dp(12f).toInt()) }
         c.kind == ActivityKind.CALL -> View(context).apply {
             layoutParams = LayoutParams(dp(7f).toInt(), dp(7f).toInt())
             this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+        }
+        // The sender's name, small and plain, right of the camera.
+        c.kind == ActivityKind.MESSAGE -> label(c.title, 12f, Color.WHITE, bold = true).apply {
+            layoutParams = LayoutParams(slotPx - dp(16f).toInt(), LayoutParams.WRAP_CONTENT)
         }
         c.trailing != null -> label(c.trailing, 11f, Color.WHITE)
         else -> null
@@ -215,17 +341,15 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val icon = bigIcon(c)
-        if (icon != null) row.addView(icon, LinearLayout.LayoutParams(dp(44f).toInt(), dp(44f).toInt()).apply { marginEnd = dp(12f).toInt() })
+        bigIcon(c)?.let { row.addView(it, LinearLayout.LayoutParams(dp(44f).toInt(), dp(44f).toInt()).apply { marginEnd = dp(12f).toInt() }) }
 
         val scale = appearance.textScalePercent / 100f
         val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(label(c.title, 16f * scale, Color.WHITE, lines = 1, bold = true))
+        texts.addView(label(c.title, 16f * scale, textPrimary, bold = true))
         if (!c.subtitle.isNullOrBlank()) {
-            texts.addView(label(c.subtitle, 13f * scale, 0xFFB0B0B8.toInt(), lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1))
+            texts.addView(label(c.subtitle, 13f * scale, textSecondary, lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1))
         }
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
         controls(c).forEach { row.addView(it) }
         expandedColumn.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
@@ -233,55 +357,50 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun bigIcon(c: IslandContent): View? {
         val round = c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING
         val drawable: Drawable = when (c.kind) {
-            ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()
-            ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()
-            ActivityKind.MESSAGE -> c.icon?.constantState?.newDrawable()?.mutate()?.also { it.setTint(Color.WHITE) }
-            else -> c.icon?.constantState?.newDrawable()?.mutate()
+            ActivityKind.CALL, ActivityKind.CHARGING -> appIcon(c)
+            // The glass is light in the light theme, so the app's mark is drawn dark there.
+            ActivityKind.MESSAGE -> appIcon(c)?.also { it.setTint(textPrimary) }
+            else -> appIcon(c)
         } ?: return null
         return ImageView(context).apply {
             setImageDrawable(drawable)
             scaleType = if (c.kind == ActivityKind.MUSIC) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER
-            val tile = GradientDrawable().apply {
+            this.background = GradientDrawable().apply {
                 cornerRadius = dp(if (round) 22f else 10f)
-                setColor(
-                    when (c.kind) {
-                        ActivityKind.CALL, ActivityKind.CHARGING -> 0x3330D158
-                        ActivityKind.MESSAGE -> 0xFF2C2C34.toInt()
-                        else -> 0xFF2C2C34.toInt()
-                    },
-                )
+                setColor(if (round) 0x3330D158 else tileColour)
             }
-            this.background = tile
             if (c.kind == ActivityKind.MESSAGE) setPadding(dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt())
             clipToOutline = true
-            if (c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING) drawable.setTint(GREEN)
         }
     }
 
     private fun controls(c: IslandContent): List<View> {
         val out = mutableListOf<View>()
         c.call?.let { call ->
-            out += circle(R.drawable.ic_call_end, RED, R.string.decline) { listener.onAction(Action.DECLINE) }
-            if (call.kind == CallKind.INCOMING) out += circle(R.drawable.ic_call, GREEN, R.string.answer) { listener.onAction(Action.ANSWER) }
+            out += circle(R.drawable.ic_call_end, RED, Color.WHITE, R.string.decline) { listener.onAction(Action.DECLINE) }
+            if (call.kind == CallKind.INCOMING) out += circle(R.drawable.ic_call, GREEN, Color.WHITE, R.string.answer) { listener.onAction(Action.ANSWER) }
         }
         c.media?.let { m ->
-            out += circle(android.R.drawable.ic_media_previous, 0, 0, 36f) { listener.onAction(Action.PREVIOUS) }
-            out += circle(if (m.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, 0x33FFFFFF, 0, 40f) {
-                listener.onAction(Action.PLAY_PAUSE)
-            }
-            out += circle(android.R.drawable.ic_media_next, 0, 0, 36f) { listener.onAction(Action.NEXT) }
+            out += circle(android.R.drawable.ic_media_previous, 0, textPrimary, 0, 36f) { listener.onAction(Action.PREVIOUS) }
+            out += circle(
+                if (m.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                tileColour, textPrimary, 0, 40f,
+            ) { listener.onAction(Action.PLAY_PAUSE) }
+            out += circle(android.R.drawable.ic_media_next, 0, textPrimary, 0, 36f) { listener.onAction(Action.NEXT) }
+            // Opens the system volume panel, which is where the output device is changed.
+            out += circle(android.R.drawable.stat_sys_speakerphone, 0, textSecondary, R.string.output, 36f) { listener.onAction(Action.OUTPUT) }
         }
         return out
     }
 
-    private fun circle(icon: Int, colour: Int, description: Int, size: Float = 44f, onClick: () -> Unit) =
+    private fun circle(icon: Int, fill: Int, tint: Int, description: Int, size: Float = 44f, onClick: () -> Unit) =
         ImageView(context).apply {
             setImageResource(icon)
-            setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+            setColorFilter(tint, PorterDuff.Mode.SRC_IN)
             scaleType = ImageView.ScaleType.CENTER
-            if (colour != 0) this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colour) }
+            if (fill != 0) this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
             if (description != 0) contentDescription = context.getString(description)
-            layoutParams = LinearLayout.LayoutParams(dp(size).toInt(), dp(size).toInt()).apply { marginStart = dp(6f).toInt() }
+            layoutParams = LinearLayout.LayoutParams(dp(size).toInt(), dp(size).toInt()).apply { marginStart = dp(4f).toInt() }
             setOnClickListener { onClick() }
         }
 
@@ -291,7 +410,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         setTextColor(colour)
         maxLines = lines
         ellipsize = TextUtils.TruncateAt.END
-        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
     private fun bodyHeight(kind: ActivityKind) = when (kind) {
@@ -321,5 +440,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private companion object {
         val GREEN = 0xFF30D158.toInt()
         val RED = 0xFFFF453A.toInt()
+        val GUIDE_GREY = 0xFF555555.toInt()
+        const val MAX_SLOT_DP = 120f
+        const val OUT_MS = 260L
     }
 }

@@ -3,6 +3,7 @@ package dev.ilha.app
 import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -43,6 +44,9 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private val entries = LinkedHashMap<String, Entry>()
     private var view: IslandView? = null
     private var shownId: String? = null
+    private var leaving = false
+    private var lastPlacement: dev.ilha.core.Placement? = null
+    private var expandedNow = false
 
     private val poll = object : Runnable {
         override fun run() {
@@ -95,7 +99,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 defaultExpanded = true, ttlMs = 15_000,
             )
             ActivityKind.MESSAGE -> post(
-                IslandContent(SIM_MSG, kind, "João", "Chegando em 5 minutos, pode descer?"),
+                IslandContent(
+                    SIM_MSG, kind, "Mãe",
+                    if (prefs.showMessageText) "Chegando em 5 minutos, pode descer?" else context.getString(R.string.new_message),
+                ),
                 defaultExpanded = true, ttlMs = prefs.screenTime * 1000L,
             )
             ActivityKind.CHARGING -> post(
@@ -125,7 +132,12 @@ class IslandController(private val context: Context) : IslandView.Listener {
         entries.values.removeAll { e -> e.item.expiresAt?.let { it <= now } == true }
         val picked = Presenter.pick(entries.values.map { it.item }, now)
         val entry = picked?.let { entries[it.id] }
-        if (entry == null || !prefs.enabled || !Settings.canDrawOverlays(context)) {
+        if (entry == null) {
+            // Nothing left to show: fold back into the camera.
+            detach(animated = true)
+            return
+        }
+        if (!prefs.enabled || !Settings.canDrawOverlays(context)) {
             detach()
             return
         }
@@ -140,12 +152,15 @@ class IslandController(private val context: Context) : IslandView.Listener {
         } else {
             VisibilityPolicy.shouldShow(screen, prefs.visibility())
         }
+        // Hiding for landscape or a banking app is immediate: nothing may be left on screen.
         if (allowed) show(entry) else detach()
     }
 
     private fun show(entry: Entry) {
         val appearance = prefs.appearance()
         val placement = Geometry.placement(appearance.calibration, cutout(), screenWidthDp())
+        lastPlacement = placement
+        if (leaving) { view?.cancelOut(); leaving = false }
         val v = view ?: IslandView(context, this).also { created ->
             val ok = runCatching { wm.addView(created, params(placement)) }.isSuccess
             if (!ok) return
@@ -175,14 +190,40 @@ class IslandController(private val context: Context) : IslandView.Listener {
             y = (p.topDp * d).toInt()
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "ilha"
+            // Experimental. The blur covers the whole window rectangle, so corners may look square.
+            if (expandedNow && prefs.realBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && wm.isCrossWindowBlurEnabled) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius = (d * 24).toInt()
+            }
         }
     }
 
-    private fun detach() {
+    private fun detach(animated: Boolean = false) {
+        val v = view ?: return
+        if (animated) {
+            if (leaving) return
+            leaving = true
+            v.animateOut { leaving = false; removeNow() }
+        } else {
+            v.cancelOut()
+            leaving = false
+            removeNow()
+        }
+    }
+
+    private fun removeNow() {
         val v = view ?: return
         view = null
         shownId = null
+        expandedNow = false
         runCatching { wm.removeViewImmediate(v) }
+    }
+
+    override fun onExpandedChanged(expanded: Boolean) {
+        expandedNow = expanded
+        val v = view ?: return
+        val p = lastPlacement ?: return
+        runCatching { wm.updateViewLayout(v, params(p)) }
     }
 
     private fun screenWidthDp() = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
@@ -211,11 +252,22 @@ class IslandController(private val context: Context) : IslandView.Listener {
         when (action) {
             IslandView.Action.ANSWER -> if (simulated) toast("Teste: atender") else answer(c)
             IslandView.Action.DECLINE -> if (simulated) { toast("Teste: recusar"); remove(c.id) } else decline(c)
-            IslandView.Action.OPEN -> if (!simulated) send(c.open)
+            IslandView.Action.OPEN -> {
+                if (!simulated) send(c.open)
+                // Opening a message is the end of it: the island goes away.
+                if (c.kind == ActivityKind.MESSAGE) remove(c.id)
+            }
+            IslandView.Action.OUTPUT -> openOutputPanel()
             IslandView.Action.PREVIOUS -> c.media?.previous?.invoke()
             IslandView.Action.PLAY_PAUSE -> c.media?.playPause?.invoke()
             IslandView.Action.NEXT -> c.media?.next?.invoke()
         }
+    }
+
+    /** The system volume panel, which on current Android also switches the audio output. */
+    private fun openOutputPanel() {
+        val intent = Intent(Settings.Panel.ACTION_VOLUME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     private fun answer(c: IslandContent) {

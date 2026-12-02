@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Set only when the repository has the signing secrets. See README.
+      KEYSTORE_B64: ${{ secrets.ILHA_KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,9 +21,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew :core:test
-      - name: Build debug APK
+      - name: Prepare signing key
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ilha-release.jks"
+          echo "ILHA_KEYSTORE_PATH=$RUNNER_TEMP/ilha-release.jks" >> "$GITHUB_ENV"
+          echo "ILHA_KEYSTORE_PASSWORD=${{ secrets.ILHA_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "ILHA_KEY_ALIAS=${{ secrets.ILHA_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "ILHA_KEY_PASSWORD=${{ secrets.ILHA_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        if: env.KEYSTORE_B64 != ''
+        run: ./gradlew :app:assembleRelease
+      - name: Build debug APK (unsigned by the Ilha key)
+        if: env.KEYSTORE_B64 == ''
         run: ./gradlew :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: ilha-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ilha-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
