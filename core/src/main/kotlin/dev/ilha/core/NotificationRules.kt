@@ -11,15 +11,25 @@ data class NotifInfo(
     val groupSummary: Boolean = false,
     val foregroundService: Boolean = false,
     val hasTitleOrText: Boolean = true,
-    val hasProgress: Boolean = false,
+    /** Size of the progress bar, or 0 when there is none. */
+    val progressMax: Int = 0,
+    /** A spinner with no end, which says nothing worth showing. */
+    val progressIndeterminate: Boolean = false,
+    /** The notification shows a running clock. */
+    val chronometer: Boolean = false,
     val isMedia: Boolean = false,
     val ownPackage: Boolean = false,
+    /** Only used to recognise an arrival time. Never stored or logged. */
+    val title: String? = null,
+    val text: String? = null,
 )
 
 data class NotifSettings(
     val showMessages: Boolean = true,
     /** Notifications that are not messages: email, social, reminders, and apps with no category. */
     val showOthers: Boolean = true,
+    /** Timers, downloads, navigation, orders: things that go on for a while. */
+    val showLive: Boolean = true,
     val hideBanks: Boolean = true,
     /** Apps whose notifications the island never reads, and never shows over. */
     val hiddenPackages: Set<String> = emptySet(),
@@ -27,10 +37,10 @@ data class NotifSettings(
     val ignoredPackages: Set<String> = emptySet(),
 )
 
-enum class NotifKind { CALL, MESSAGE, OTHER }
+enum class NotifKind { CALL, MESSAGE, OTHER, TIMER, TRANSFER, NAV, LIVE }
 
 enum class SkipReason {
-    OWN, SUMMARY, SERVICE, ONGOING, MEDIA, PROGRESS, CATEGORY, SYSTEM, HIDDEN_APP, IGNORED_APP, EMPTY, MESSAGES_OFF, OTHERS_OFF, DUPLICATE,
+    OWN, SUMMARY, SERVICE, ONGOING, MEDIA, PROGRESS, CATEGORY, SYSTEM, HIDDEN_APP, IGNORED_APP, EMPTY, MESSAGES_OFF, OTHERS_OFF, LIVE_OFF, DUPLICATE,
 }
 
 sealed interface NotifDecision {
@@ -42,24 +52,27 @@ object NotificationRules {
     private val SYSTEM_PACKAGES = setOf("android", "com.android.systemui")
 
     /** Categories that belong to other kinds of activity (progress, navigation, timers) or to the system. */
-    private val OTHER_ACTIVITY_CATEGORIES = setOf(
-        "service", "sys", "err", "navigation", "stopwatch", "alarm", "status", "workout", "location_sharing",
-    )
+    private val OTHER_ACTIVITY_CATEGORIES = setOf("service", "sys", "err", "alarm", "status", "workout", "location_sharing")
 
     fun decide(n: NotifInfo, s: NotifSettings): NotifDecision {
         if (n.ownPackage) return skip(SkipReason.OWN)
         // A call always gets through, ongoing or not, whatever else is true.
         if (n.category == "call") return NotifDecision.Show(NotifKind.CALL)
         if (n.groupSummary) return skip(SkipReason.SUMMARY)
-        if (n.foregroundService) return skip(SkipReason.SERVICE)
         if (n.isMedia || n.category == "transport") return skip(SkipReason.MEDIA)
-        if (n.hasProgress || n.category == "progress") return skip(SkipReason.PROGRESS)
-        if (n.category in OTHER_ACTIVITY_CATEGORIES) return skip(SkipReason.CATEGORY)
-        if (n.ongoing) return skip(SkipReason.ONGOING)
         if (n.packageName in SYSTEM_PACKAGES) return skip(SkipReason.SYSTEM)
-        // Banking apps carry codes and balances: the island never reads them.
+        // Banking apps carry codes and balances: the island never reads them, whatever kind of notification.
         if (n.packageName in s.hiddenPackages || (s.hideBanks && HiddenApps.isBank(n.packageName))) return skip(SkipReason.HIDDEN_APP)
         if (n.packageName in s.ignoredPackages) return skip(SkipReason.IGNORED_APP)
+
+        // Things that go on for a while are often "ongoing" or run as a background service, so they are
+        // recognised first, by a clock, a progress bar, the navigation category or an arrival time.
+        live(n)?.let { return if (s.showLive) NotifDecision.Show(it) else skip(SkipReason.LIVE_OFF) }
+
+        if (n.foregroundService) return skip(SkipReason.SERVICE)
+        if (n.progressIndeterminate || n.category == "progress") return skip(SkipReason.PROGRESS)
+        if (n.category in OTHER_ACTIVITY_CATEGORIES) return skip(SkipReason.CATEGORY)
+        if (n.ongoing) return skip(SkipReason.ONGOING)
         if (!n.hasTitleOrText) return skip(SkipReason.EMPTY)
 
         val isMessage = n.category == "msg" || n.category == "missed_call" || n.template?.endsWith("MessagingStyle") == true
@@ -68,6 +81,14 @@ object NotificationRules {
         } else {
             if (s.showOthers) NotifDecision.Show(NotifKind.OTHER) else skip(SkipReason.OTHERS_OFF)
         }
+    }
+
+    private fun live(n: NotifInfo): NotifKind? = when {
+        n.chronometer || n.category == "stopwatch" -> NotifKind.TIMER
+        n.progressMax > 0 && !n.progressIndeterminate -> NotifKind.TRANSFER
+        n.category == "navigation" -> NotifKind.NAV
+        (n.ongoing || n.foregroundService) && LiveText.looksLikeArrival(n.title, n.text) -> NotifKind.LIVE
+        else -> null
     }
 
     private fun skip(r: SkipReason) = NotifDecision.Skip(r)

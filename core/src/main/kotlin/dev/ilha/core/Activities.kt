@@ -6,9 +6,16 @@ enum class ActivityKind(val priority: Int) {
     GUIDE(1000),
     CALL(100),
     MESSAGE(60),
+    /** An order on its way, a ride arriving: anything with a time of arrival. */
+    LIVE(52),
     /** Headphones or a car connecting or disconnecting. */
     AUDIO(55),
     CHARGING(50),
+    /** A timer, a stopwatch, a screen recording: anything with a running clock. */
+    TIMER(46),
+    NAV(30),
+    /** A download or an upload, with a progress bar. */
+    TRANSFER(20),
     MUSIC(10),
 }
 

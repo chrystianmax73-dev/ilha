@@ -82,6 +82,8 @@ class MainActivity : Activity() {
             toggle(c, "Vibração leve", prefs.haptics) { prefs.haptics = it; refresh() }
             toggle(c, "Música na ilha", prefs.showMusic) { prefs.showMusic = it }
             toggle(c, "Mensagens na ilha", prefs.showMessages) { prefs.showMessages = it }
+            toggle(c, "Atividades dos apps (timer, downloads, navegação, pedidos)", prefs.showLive) { prefs.showLive = it }
+            note(c, "Mostra o que está em andamento: o relógio de um timer, a barra de um download, as direções do mapa, o tempo de um pedido ou corrida. Usa os botões Pausar e Parar do próprio app.")
             toggle(c, "Outras notificações (e-mail, redes sociais, apps sem categoria)", prefs.showOthers) { prefs.showOthers = it }
             note(c, "Desligado, só as mensagens passam pela ilha. Ligado, quase toda notificação nova aparece, com o ícone do app.")
             toggle(c, "Aviso ao ligar o carregador", prefs.showCharging) { prefs.showCharging = it }
@@ -180,6 +182,10 @@ class MainActivity : Activity() {
             testButton(c, "Testar mensagem", ActivityKind.MESSAGE)
             testButton(c, "Testar música", ActivityKind.MUSIC)
             testButton(c, "Testar carregamento", ActivityKind.CHARGING)
+            testButton(c, "Testar timer", ActivityKind.TIMER)
+            testButton(c, "Testar download", ActivityKind.TRANSFER)
+            testButton(c, "Testar navegação", ActivityKind.NAV)
+            testButton(c, "Testar pedido", ActivityKind.LIVE)
             audioTestButton(c, "Testar fones conectando", AudioType.BUDS)
             audioTestButton(c, "Testar fones desconectando", AudioType.BUDS_OFF)
             audioTestButton(c, "Testar carro conectando", AudioType.CAR)

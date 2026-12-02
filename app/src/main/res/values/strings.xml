@@ -20,4 +20,7 @@
     <string name="reply_hint">Responder…</string>
     <string name="send">Enviar</string>
     <string name="case_open">Estojo aberto</string>
+    <string name="pause">Pausar</string>
+    <string name="resume">Retomar</string>
+    <string name="stop">Parar</string>
 </resources>

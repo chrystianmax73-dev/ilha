@@ -68,6 +68,11 @@ class Prefs(context: Context) {
         get() = bool("case", true)
         set(v) = put("case", v)
 
+    /** Timers, downloads, navigation and orders on their way. */
+    var showLive: Boolean
+        get() = bool("live", true)
+        set(v) = put("live", v)
+
     var showMusic: Boolean
         get() = bool("music", true)
         set(v) = put("music", v)
@@ -148,6 +153,7 @@ class Prefs(context: Context) {
     fun notifSettings() = NotifSettings(
         showMessages = showMessages,
         showOthers = showOthers,
+        showLive = showLive,
         hideBanks = hideOverBanks,
         hiddenPackages = HiddenApps.parseUserList(extraHiddenRaw),
         ignoredPackages = HiddenApps.parseUserList(ignoredNotifRaw),

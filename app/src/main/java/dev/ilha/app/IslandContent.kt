@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.graphics.drawable.Drawable
 import dev.ilha.core.ActivityKind
+import dev.ilha.core.ButtonKind
 import dev.ilha.core.CallKind
 
 /** What the island draws for one activity. */
@@ -31,6 +32,15 @@ data class IslandContent(
     val reply: ReplyInfo? = null,
     /** Set once a reply was sent: the pill shows it for a moment and then goes. */
     val sent: String? = null,
+    /** Short text right of the camera in the compact pill: a clock, a percentage, a distance, minutes. */
+    val compact: String? = null,
+    /** 0 to 1, for a download or an order on its way. Null draws no bar. */
+    val progress: Float? = null,
+    /** A running clock, so the pill can count by itself without being sent a new notification each second. */
+    val clock: ClockSpec? = null,
+    /** The pause and stop buttons of the app's own notification. */
+    val buttons: List<LiveButton> = emptyList(),
+    val upload: Boolean = false,
     /** The pill folds back to compact after this long, then leaves when its own time is up. */
     val collapseAfterMs: Long? = null,
 )
@@ -40,6 +50,12 @@ data class IslandContent(
  * [replies] are the ready-made answers; [typed] says if the user may type one.
  */
 class ReplyInfo(val action: PendingIntent, val inputs: Array<RemoteInput>, val replies: List<String>, val typed: Boolean)
+
+/** A clock that counts up from [baseMs] (a stopwatch) or down to it (a timer). Wall-clock milliseconds. */
+class ClockSpec(val baseMs: Long, val countDown: Boolean)
+
+/** One of the app's own notification buttons, such as Pause or Stop, with the intent that does it. */
+class LiveButton(val kind: ButtonKind, val intent: PendingIntent?, val label: String)
 
 enum class AudioType { BUDS, BUDS_OFF, CAR, CAR_OFF }
 

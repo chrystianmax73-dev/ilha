@@ -36,6 +36,7 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.Appearance
+import dev.ilha.core.ButtonKind
 import dev.ilha.core.CallKind
 import dev.ilha.core.Geometry
 import dev.ilha.core.Placement
@@ -56,6 +57,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         fun onSwipe(direction: Int)
         /** Send [text] as the answer to the message on the pill. */
         fun onReply(text: String)
+        /** One of the app's own buttons on the pill (Pause, Stop), by its place in the list. */
+        fun onLiveButton(index: Int)
         /** The user began or stopped typing. The window must take focus for the keyboard to open. */
         fun onTypingChanged(active: Boolean)
         /** A key was pressed: the pill must not time out while the user is still typing. */
@@ -125,6 +128,17 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val hadContent = content != null
         // The controller calls this every poll. Nothing to redo unless something changed.
         if (content === next && this.placement == placement && this.appearance == appearance && night == nightNow) return
+
+        val prev = content
+        if (prev != null && prev !== next && this.placement == placement && this.appearance == appearance && night == nightNow &&
+            onlyLiveTextChanged(prev, next)
+        ) {
+            content = next
+            liveCompactText?.text = next.compact.orEmpty()
+            liveSubtitle?.text = next.subtitle.orEmpty()
+            next.progress?.let { liveProgress?.setProgress(it) }
+            return
+        }
 
         val same = content?.id == next.id
         if (typingActive && (!same || next.reply == null)) endTyping()
@@ -201,6 +215,34 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         widthSpring.setStartValue(curW / density)
         heightSpring.setStartValue(curH / density)
     }
+
+    private fun isLive(kind: ActivityKind) =
+        kind == ActivityKind.TIMER || kind == ActivityKind.TRANSFER || kind == ActivityKind.NAV || kind == ActivityKind.LIVE
+
+    private fun accent(kind: ActivityKind): Int = when (kind) {
+        ActivityKind.TIMER -> 0xFFFF9F0A.toInt()
+        ActivityKind.TRANSFER -> 0xFF0A84FF.toInt()
+        ActivityKind.NAV -> GREEN
+        else -> 0xFFFFC24A.toInt()
+    }
+
+    private fun liveGlyph(c: IslandContent): Int = when (c.kind) {
+        ActivityKind.TIMER -> R.drawable.ic_timer
+        ActivityKind.TRANSFER -> if (c.upload) R.drawable.ic_upload else R.drawable.ic_download
+        ActivityKind.NAV -> R.drawable.ic_nav
+        else -> R.drawable.ic_bag
+    }
+
+    /** Only the numbers and words changed: update them in place, without rebuilding the pill. */
+    private fun onlyLiveTextChanged(old: IslandContent, next: IslandContent) =
+        isLive(next.kind) && old.kind == next.kind && old.id == next.id && old.title == next.title &&
+            old.appIcon === next.appIcon && old.upload == next.upload &&
+            old.buttons.map { it.kind } == next.buttons.map { it.kind } && (old.progress == null) == (next.progress == null)
+
+    // Parts of a clock or a download that are updated in place.
+    private var liveCompactText: TextView? = null
+    private var liveSubtitle: TextView? = null
+    private var liveProgress: ProgressLine? = null
 
     private fun slideIn(direction: Int) {
         val from = dp(26f) * direction
@@ -381,6 +423,13 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     /** Side room in the compact pill. A message needs more, to fit the sender's name. */
     private fun slotWidthDp(c: IslandContent): Float {
         val base = appearance.compactSideMarginDp
+        if (isLive(c.kind)) {
+            // Sized for the widest text it can show, so a clock ticking over does not outgrow the pill.
+            val sample = when (c.kind) { ActivityKind.TIMER -> "88:88:88"; ActivityKind.TRANSFER -> "100%"; ActivityKind.NAV -> "8,8 km"; else -> "88 min" }
+            val p = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics); isFakeBoldText = true }
+            val w = maxOf(p.measureText(sample), p.measureText(c.compact.orEmpty())) / density
+            return (w + 22f).coerceIn(base, MAX_SLOT_DP)
+        }
         if (c.kind != ActivityKind.MESSAGE) return base
         val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
         val nameDp = paint.measureText(c.title) / density
@@ -390,6 +439,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun buildCompact(c: IslandContent, slotDp: Float) {
+        liveCompactText = null
         compactRow.removeAllViews()
         compactRow.layoutParams = (compactRow.layoutParams as LayoutParams).also { it.width = dp(compactW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
@@ -414,6 +464,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()?.also { it.setTint(GREEN) }
         ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()?.also { it.setTint(GREEN) }
         ActivityKind.AUDIO -> context.getDrawable(audioIcon(c.audio?.type))?.mutate()
+        ActivityKind.TIMER, ActivityKind.TRANSFER, ActivityKind.NAV, ActivityKind.LIVE ->
+            if (c.appIcon != null) c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon
+            else context.getDrawable(liveGlyph(c))?.mutate()?.also { it.setTint(accent(c.kind)) }
         // The app's own icon, as the phone shows it. Failing that, its small icon (a one-colour shape meant to be
         // tinted), and failing that a chat bubble.
         ActivityKind.MESSAGE -> if (c.appIcon != null) c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon
@@ -435,7 +488,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
         setImageDrawable(appIcon(c))
         layoutParams = LayoutParams(size, size)
-        if (c.kind == ActivityKind.MUSIC || (c.kind == ActivityKind.MESSAGE && c.appIcon != null)) {
+        if (c.kind == ActivityKind.MUSIC || ((c.kind == ActivityKind.MESSAGE || isLive(c.kind)) && c.appIcon != null)) {
             clipToOutline = true
             outlineProvider = roundOutline(dp(4f))
         }
@@ -443,6 +496,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
 
     private fun trailing(c: IslandContent, slotPx: Int): View? = when {
         c.kind == ActivityKind.MUSIC -> EqualizerView(context).also { it.layoutParams = LayoutParams(dp(14f).toInt(), dp(12f).toInt()) }
+        isLive(c.kind) -> label(c.compact.orEmpty(), 11f, Color.WHITE, bold = true).also { liveCompactText = it }
         c.kind == ActivityKind.CALL -> View(context).apply {
             layoutParams = LayoutParams(dp(7f).toInt(), dp(7f).toInt())
             this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
@@ -484,6 +538,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         // A redraw while the user types must not eat what they typed.
         val keepText = if (typingActive) replyField?.text?.toString() else null
         replyField = null
+        liveSubtitle = null
+        liveProgress = null
         expandedColumn.removeAllViews()
         expandedColumn.layoutParams = (expandedColumn.layoutParams as LayoutParams).also { it.width = dp(expandedW).toInt() }
         if (c.kind == ActivityKind.GUIDE) return
@@ -503,8 +559,14 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(label(if (c.sent != null) context.getString(R.string.reply_sent) else c.title, 16f * scale, textPrimary, bold = true))
         val sub = if (c.sent != null) c.sent else c.subtitle
-        if (!sub.isNullOrBlank()) {
-            texts.addView(label(sub, 13f * scale, textSecondary, lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1))
+        if (!sub.isNullOrBlank() || isLive(c.kind)) {
+            texts.addView(label(sub.orEmpty(), 13f * scale, textSecondary, lines = if (c.kind == ActivityKind.MESSAGE) 2 else 1).also {
+                if (isLive(c.kind)) liveSubtitle = it
+            })
+        }
+        c.progress?.let { p ->
+            val bar = ProgressLine(context, tileColour, accent(c.kind)).also { it.setProgress(p); liveProgress = it }
+            texts.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f).toInt()).apply { topMargin = dp(6f).toInt() })
         }
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         controls(c).forEach { row.addView(it) }
@@ -668,6 +730,22 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun bigIcon(c: IslandContent): View? {
+        if (isLive(c.kind)) {
+            if (c.appIcon != null) {
+                return ImageView(context).apply {
+                    setImageDrawable(c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon)
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    clipToOutline = true
+                    outlineProvider = roundOutline(dp(10f))
+                }
+            }
+            val glyph = context.getDrawable(liveGlyph(c))?.mutate()?.also { it.setTint(accent(c.kind)) } ?: return null
+            return ImageView(context).apply {
+                setImageDrawable(glyph)
+                scaleType = ImageView.ScaleType.CENTER
+                this.background = GradientDrawable().apply { cornerRadius = dp(22f); setColor((accent(c.kind) and 0x00FFFFFF) or 0x33000000) }
+            }
+        }
         if (c.sent != null) {
             return ImageView(context).apply {
                 setImageResource(R.drawable.ic_check)
@@ -721,6 +799,15 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
                 }
             }
         }
+        // The app's own Pause and Stop. Buttons it labels some other way are left out: they could be anything.
+        c.buttons.forEachIndexed { i, b ->
+            when (b.kind) {
+                ButtonKind.PAUSE -> out += circle(android.R.drawable.ic_media_pause, tileColour, textPrimary, R.string.pause, 40f) { listener.onLiveButton(i) }
+                ButtonKind.RESUME -> out += circle(android.R.drawable.ic_media_play, tileColour, textPrimary, R.string.resume, 40f) { listener.onLiveButton(i) }
+                ButtonKind.STOP -> out += circle(R.drawable.ic_stop, RED, Color.WHITE, R.string.stop, 40f) { listener.onLiveButton(i) }
+                ButtonKind.OTHER -> Unit
+            }
+        }
         // The transport row (previous, play, next) is built in buildExpanded. Only the output button shares the title row.
         if (c.media != null) {
             out += circle(android.R.drawable.stat_sys_speakerphone, 0, textSecondary, R.string.output, 36f) { listener.onAction(Action.OUTPUT) }
@@ -758,6 +845,7 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         ActivityKind.CALL -> 70f
         ActivityKind.CHARGING -> 74f
         ActivityKind.AUDIO -> if (hasCaseScene(c)) 138f else 60f
+        ActivityKind.TRANSFER, ActivityKind.LIVE -> if (c.progress != null) 76f else 60f
         else -> 60f
     }
 

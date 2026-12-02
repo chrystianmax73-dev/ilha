@@ -24,7 +24,9 @@ import dev.ilha.core.ActivityKind
 import dev.ilha.core.CallKind
 import dev.ilha.core.CutoutDp
 import dev.ilha.core.Geometry
+import dev.ilha.core.ButtonKind
 import dev.ilha.core.IslandItem
+import dev.ilha.core.LiveText
 import dev.ilha.core.Orientation
 import dev.ilha.core.Presenter
 import dev.ilha.core.ScreenContext
@@ -69,7 +71,8 @@ class IslandController(private val context: Context) : IslandView.Listener {
         override fun run() {
             evaluate()
             // Polling runs only while something is on the list, so an idle phone does no work at all.
-            if (entries.isNotEmpty()) handler.postDelayed(this, POLL_MS)
+            // A running clock moves every second; everything else can wait.
+            if (entries.isNotEmpty()) handler.postDelayed(this, if (entries.values.any { it.content.clock != null }) 1_000L else POLL_MS)
         }
     }
 
@@ -142,9 +145,31 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 ),
                 defaultExpanded = false, ttlMs = 45_000,
             )
+            ActivityKind.TIMER -> post(
+                IslandContent(
+                    SIM_TIMER, kind, "Timer", null, appIcon = ownIcon(),
+                    clock = ClockSpec(System.currentTimeMillis() + 30_000, countDown = true),
+                    buttons = listOf(LiveButton(ButtonKind.PAUSE, null, "Pausar"), LiveButton(ButtonKind.STOP, null, "Parar")),
+                ),
+                defaultExpanded = false, ttlMs = 45_000,
+            )
+            ActivityKind.TRANSFER -> post(
+                IslandContent(SIM_TRANSFER, kind, "Baixando arquivo.zip", "42% · 18 MB/s", appIcon = ownIcon(), compact = "42%", progress = .42f),
+                defaultExpanded = false, ttlMs = 45_000,
+            )
+            ActivityKind.NAV -> post(
+                IslandContent(SIM_NAV, kind, "Vire à direita em 200 m", "Av. Paulista · chegada 14:32", appIcon = ownIcon(), compact = "200 m"),
+                defaultExpanded = false, ttlMs = 45_000,
+            )
+            ActivityKind.LIVE -> post(
+                IslandContent(SIM_LIVE, kind, "Pedido a caminho", "Chega em 12 min", appIcon = ownIcon(), compact = "12 min", progress = .42f),
+                defaultExpanded = false, ttlMs = 45_000,
+            )
             ActivityKind.GUIDE -> setGuide(true)
         }
     }
+
+    private fun ownIcon() = runCatching { context.packageManager.getApplicationIcon(context.packageName) }.getOrNull()
 
     /** A reply button that goes nowhere, so the reply part of the pill can be tried without a real message. */
     private fun simulatedReply(): ReplyInfo = ReplyInfo(
@@ -178,6 +203,7 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private fun evaluate() {
         val now = System.currentTimeMillis()
         syncCallStates()
+        tickClocks(now)
         entries.values.removeAll { e -> e.item.id != typingId && e.item.expiresAt?.let { it <= now } == true }
         if (manualId != null && !entries.containsKey(manualId)) manualId = null
         val ranked = Presenter.rank(entries.values.map { it.item }, now)
@@ -230,6 +256,15 @@ class IslandController(private val context: Context) : IslandView.Listener {
                 subtitle = context.getString(if (kind == CallKind.INCOMING) R.string.call_incoming else R.string.call_ongoing),
             )
             e.expandNow = kind == CallKind.INCOMING
+        }
+    }
+
+    /** Updates the text of timers and stopwatches from the clock, so the pill counts without new notifications. */
+    private fun tickClocks(now: Long) {
+        for (e in entries.values) {
+            val clock = e.content.clock ?: continue
+            val text = LiveText.clockText(clock.baseMs, clock.countDown, now)
+            if (text != e.content.compact) e.content = e.content.copy(compact = text, subtitle = text)
         }
     }
 
@@ -388,6 +423,20 @@ class IslandController(private val context: Context) : IslandView.Listener {
         handler.postDelayed({ remove(c.id) }, REPLY_SHOWN_MS)
     }
 
+    /** One of the app's own Pause or Stop buttons, pressed on the pill. */
+    override fun onLiveButton(index: Int) {
+        val c = current() ?: return
+        val button = c.buttons.getOrNull(index) ?: return
+        if (c.id.startsWith("sim-")) {
+            toast("Teste: ${button.label}")
+            if (button.kind == ButtonKind.STOP) remove(c.id)
+            return
+        }
+        send(button.intent)
+        // Stopping ends it: do not wait for the app to take its notification away.
+        if (button.kind == ButtonKind.STOP) remove(c.id)
+    }
+
     override fun onAction(action: IslandView.Action) {
         val c = current() ?: return
         val simulated = c.id.startsWith("sim-")
@@ -446,6 +495,10 @@ class IslandController(private val context: Context) : IslandView.Listener {
         private const val SIM_CHARGE = "sim-charging"
         private const val SIM_MUSIC = "sim-music"
         private const val SIM_AUDIO = "sim-audio"
+        private const val SIM_TIMER = "sim-timer"
+        private const val SIM_TRANSFER = "sim-transfer"
+        private const val SIM_NAV = "sim-nav"
+        private const val SIM_LIVE = "sim-live"
         private const val POLL_MS = 1_500L
         private const val TYPING_IDLE_MS = 30_000L
         private const val TYPING_GRACE_MS = 8_000L

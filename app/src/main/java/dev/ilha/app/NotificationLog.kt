@@ -24,6 +24,10 @@ object NotificationLog {
                 NotifKind.CALL -> "MOSTROU (ligação)"
                 NotifKind.MESSAGE -> "MOSTROU (mensagem)"
                 NotifKind.OTHER -> "MOSTROU (outra)"
+                NotifKind.TIMER -> "MOSTROU (timer ou cronômetro)"
+                NotifKind.TRANSFER -> "MOSTROU (download ou upload)"
+                NotifKind.NAV -> "MOSTROU (navegação)"
+                NotifKind.LIVE -> "MOSTROU (pedido ou corrida)"
             }
             is NotifDecision.Skip -> "ignorou: " + reason(decision.reason)
         }
@@ -64,6 +68,7 @@ object NotificationLog {
         SkipReason.EMPTY -> "sem título nem texto"
         SkipReason.MESSAGES_OFF -> "mensagens desligadas"
         SkipReason.OTHERS_OFF -> "\"outras notificações\" desligado"
+        SkipReason.LIVE_OFF -> "\"atividades dos apps\" desligado"
         SkipReason.DUPLICATE -> "repetida"
     }
 }

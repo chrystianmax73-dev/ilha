@@ -10,6 +10,7 @@ import android.service.notification.StatusBarNotification
 import androidx.core.os.BundleCompat
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.CaseEvent
+import dev.ilha.core.LiveText
 import dev.ilha.core.CallActions
 import dev.ilha.core.CallRole
 import dev.ilha.core.NotifDecision
@@ -113,7 +114,11 @@ class CallListenerService : NotificationListenerService() {
             foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
             hasTitleOrText = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT)
                 .any { !extras.getCharSequence(it).isNullOrBlank() },
-            hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
+            progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0),
+            progressIndeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
+            chronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false),
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            text = (extras.getCharSequence(Notification.EXTRA_TEXT) ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString(),
             isMedia = extras.containsKey(Notification.EXTRA_MEDIA_SESSION),
             ownPackage = sbn.packageName == packageName,
         )
@@ -125,6 +130,8 @@ class CallListenerService : NotificationListenerService() {
                 callContent(sbn)?.let { content -> c.post(content, defaultExpanded = content.call?.kind == dev.ilha.core.CallKind.INCOMING) }
             }
             NotifKind.MESSAGE, NotifKind.OTHER -> if (!initial) postNotification(sbn)
+            // Something already running when the listener starts (a timer, say) is worth showing at once.
+            NotifKind.TIMER, NotifKind.TRANSFER, NotifKind.NAV, NotifKind.LIVE -> postLive(sbn, decision.kind)
         }
     }
 
@@ -176,6 +183,68 @@ class CallListenerService : NotificationListenerService() {
             return intent to inputs.toTypedArray()
         }
         return null
+    }
+
+    /**
+     * Something that goes on for a while: a timer, a download, directions, an order on its way.
+     * The notification's own facts (clock, progress bar, buttons) drive the pill, so no app needs a special case.
+     */
+    private fun postLive(sbn: StatusBarNotification, kind: NotifKind) {
+        val c = controller ?: return
+        val n = sbn.notification
+        val extras = n.extras
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = (extras.getCharSequence(Notification.EXTRA_TEXT) ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()
+        val appName = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrNull()
+        val appIcon = runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull()
+        val now = System.currentTimeMillis()
+
+        var compact: String? = null
+        var subtitle: String? = text
+        var progress: Float? = null
+        var clock: ClockSpec? = null
+        var upload = false
+        when (kind) {
+            NotifKind.TIMER -> {
+                // "when" is where the clock counts from; the countdown flag says which way it runs.
+                val countDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
+                clock = ClockSpec(n.`when`, countDown)
+                compact = LiveText.clockText(n.`when`, countDown, now)
+                subtitle = compact
+            }
+            NotifKind.TRANSFER -> {
+                val pct = LiveText.percent(extras.getInt(Notification.EXTRA_PROGRESS, 0), extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0))
+                progress = pct / 100f
+                compact = "$pct%"
+                upload = LiveText.isUpload(title, text)
+                subtitle = listOfNotNull("$pct%", text).joinToString(" · ")
+            }
+            NotifKind.NAV -> compact = LiveText.distance(title, text) ?: LiveText.minutes(title, text)
+            else -> compact = LiveText.minutes(title, text)
+        }
+
+        // The app's own Pause and Stop buttons. Reply fields are left to the messages.
+        val buttons = (n.actions ?: emptyArray())
+            .filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
+            .take(2)
+            .map { LiveButton(LiveText.buttonKind(it.title), it.actionIntent, it.title?.toString().orEmpty()) }
+
+        val id = "live:${sbn.key}"
+        idByKey[sbn.key] = id
+        val activity = when (kind) {
+            NotifKind.TIMER -> ActivityKind.TIMER
+            NotifKind.TRANSFER -> ActivityKind.TRANSFER
+            NotifKind.NAV -> ActivityKind.NAV
+            else -> ActivityKind.LIVE
+        }
+        c.post(
+            IslandContent(
+                id = id, kind = activity, title = title.ifBlank { appName.orEmpty() }, subtitle = subtitle,
+                appIcon = appIcon, appName = appName, open = n.contentIntent,
+                compact = compact, progress = progress, clock = clock, buttons = buttons, upload = upload,
+            ),
+            defaultExpanded = false,
+        )
     }
 
     /** The AirPods case was opened (or its battery changed): show the case, the earbuds and their batteries. */

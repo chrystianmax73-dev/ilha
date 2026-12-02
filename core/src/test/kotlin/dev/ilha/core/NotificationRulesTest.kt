@@ -11,7 +11,12 @@ class NotificationRulesTest {
         pkg: String = "com.example.app", category: String? = null, template: String? = null,
         ongoing: Boolean = false, summary: Boolean = false, fgs: Boolean = false, text: Boolean = true,
         progress: Boolean = false, media: Boolean = false, own: Boolean = false,
-    ) = NotifInfo(pkg, category, template, ongoing, summary, fgs, text, progress, media, own)
+        chrono: Boolean = false, title: String? = null, body: String? = null,
+    ) = NotifInfo(
+        packageName = pkg, category = category, template = template, ongoing = ongoing, groupSummary = summary,
+        foregroundService = fgs, hasTitleOrText = text, progressMax = if (progress) 100 else 0, isMedia = media,
+        ownPackage = own, chronometer = chrono, title = title, text = body,
+    )
 
     private fun decide(info: NotifInfo, settings: NotifSettings = s) = NotificationRules.decide(info, settings)
     private fun skipped(info: NotifInfo, why: SkipReason, settings: NotifSettings = s) =
@@ -46,14 +51,47 @@ class NotificationRulesTest {
         skipped(n(own = true), SkipReason.OWN)
         skipped(n(media = true), SkipReason.MEDIA)
         skipped(n(category = "transport"), SkipReason.MEDIA)
-        skipped(n(progress = true), SkipReason.PROGRESS)
         skipped(n(text = false), SkipReason.EMPTY)
         skipped(n(pkg = "com.android.systemui"), SkipReason.SYSTEM)
     }
 
-    @Test fun otherActivityCategoriesAreLeftForTheirOwnKind() {
-        for (c in listOf("service", "sys", "err", "navigation", "stopwatch", "alarm")) skipped(n(category = c), SkipReason.CATEGORY)
+    @Test fun systemCategoriesAreStillSkipped() {
+        for (c in listOf("service", "sys", "err", "alarm")) skipped(n(category = c), SkipReason.CATEGORY)
     }
+
+    // ---- things that go on for a while
+
+    private fun shown(info: NotifInfo, kind: NotifKind, settings: NotifSettings = s) =
+        assertEquals(NotifDecision.Show(kind), decide(info, settings))
+
+    @Test fun aRunningClockIsATimerEvenWhenOngoing() = shown(n(chrono = true, ongoing = true, fgs = true), NotifKind.TIMER)
+
+    @Test fun stopwatchCategoryIsATimer() = shown(n(category = "stopwatch", ongoing = true), NotifKind.TIMER)
+
+    @Test fun aProgressBarIsATransfer() = shown(n(progress = true, ongoing = true, fgs = true), NotifKind.TRANSFER)
+
+    @Test fun anEndlessSpinnerIsStillNoise() =
+        skipped(NotifInfo("com.example.app", null, null, progressIndeterminate = true, hasTitleOrText = true), SkipReason.PROGRESS)
+
+    @Test fun navigationCategoryIsNavigation() = shown(n(category = "navigation", ongoing = true), NotifKind.NAV)
+
+    @Test fun anOngoingArrivalTimeIsALiveActivity() =
+        shown(n(ongoing = true, title = "Pedido a caminho", body = "Chega em 12 minutos"), NotifKind.LIVE)
+
+    @Test fun anOngoingNoticeWithNoArrivalTimeIsNotLive() =
+        skipped(n(ongoing = true, fgs = true, title = "O app está em execução", body = "Toque para abrir"), SkipReason.SERVICE)
+
+    @Test fun liveActivitiesCanBeTurnedOff() {
+        skipped(n(chrono = true), SkipReason.LIVE_OFF, s.copy(showLive = false))
+        skipped(n(progress = true), SkipReason.LIVE_OFF, s.copy(showLive = false))
+    }
+
+    @Test fun neverLiveFromABank() {
+        skipped(n(pkg = "com.nu.production", progress = true), SkipReason.HIDDEN_APP)
+        skipped(n(pkg = "br.com.novobanco.app", chrono = true), SkipReason.HIDDEN_APP)
+    }
+
+    @Test fun aCallStillBeatsEverything() = shown(n(category = "call", chrono = true, progress = true), NotifKind.CALL)
 
     @Test fun neverReadsBankingApps() {
         skipped(n(pkg = "com.nu.production", category = "msg"), SkipReason.HIDDEN_APP)
