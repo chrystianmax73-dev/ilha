@@ -1,0 +1,32 @@
+package dev.ilha.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class PresenterTest {
+    private fun item(id: String, kind: ActivityKind, at: Long, exp: Long? = null) = IslandItem(id, kind, at, exp)
+
+    @Test fun emptyShowsNothing() = assertNull(Presenter.pick(emptyList(), 0))
+
+    @Test fun callBeatsEverything() {
+        val items = listOf(item("m", ActivityKind.MUSIC, 3), item("c", ActivityKind.CALL, 1), item("g", ActivityKind.MESSAGE, 2))
+        assertEquals("c", Presenter.pick(items, 10)?.id)
+    }
+
+    @Test fun newestWinsOnTie() {
+        val items = listOf(item("a", ActivityKind.MESSAGE, 1), item("b", ActivityKind.MESSAGE, 2))
+        assertEquals("b", Presenter.pick(items, 10)?.id)
+    }
+
+    @Test fun expiredItemsAreSkipped() {
+        val items = listOf(item("msg", ActivityKind.MESSAGE, 1, exp = 5), item("music", ActivityKind.MUSIC, 0))
+        assertEquals("msg", Presenter.pick(items, 4)?.id)
+        assertEquals("music", Presenter.pick(items, 5)?.id)
+    }
+
+    @Test fun guideBeatsCall() {
+        val items = listOf(item("c", ActivityKind.CALL, 9), item("g", ActivityKind.GUIDE, 1))
+        assertEquals("g", Presenter.pick(items, 10)?.id)
+    }
+}

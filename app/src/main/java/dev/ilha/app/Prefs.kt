@@ -1,6 +1,8 @@
 package dev.ilha.app
 
 import android.content.Context
+import dev.ilha.core.Appearance
+import dev.ilha.core.Calibration
 import dev.ilha.core.HiddenApps
 import dev.ilha.core.VisibilitySettings
 
@@ -8,17 +10,79 @@ import dev.ilha.core.VisibilitySettings
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("ilha", Context.MODE_PRIVATE)
 
+    private fun bool(key: String, default: Boolean) = sp.getBoolean(key, default)
+    private fun put(key: String, v: Boolean) = sp.edit().putBoolean(key, v).apply()
+    private fun int(key: String, default: Int) = sp.getInt(key, default)
+    private fun put(key: String, v: Int) = sp.edit().putInt(key, v).apply()
+
     var enabled: Boolean
-        get() = sp.getBoolean("enabled", true)
-        set(v) = sp.edit().putBoolean("enabled", v).apply()
+        get() = bool("enabled", true)
+        set(v) = put("enabled", v)
 
     var hideInLandscape: Boolean
-        get() = sp.getBoolean("hide_landscape", true)
-        set(v) = sp.edit().putBoolean("hide_landscape", v).apply()
+        get() = bool("hide_landscape", true)
+        set(v) = put("hide_landscape", v)
 
     var hideOverBanks: Boolean
-        get() = sp.getBoolean("hide_banks", true)
-        set(v) = sp.edit().putBoolean("hide_banks", v).apply()
+        get() = bool("hide_banks", true)
+        set(v) = put("hide_banks", v)
+
+    var showMessages: Boolean
+        get() = bool("messages", true)
+        set(v) = put("messages", v)
+
+    var showMusic: Boolean
+        get() = bool("music", true)
+        set(v) = put("music", v)
+
+    var showCharging: Boolean
+        get() = bool("charging", true)
+        set(v) = put("charging", v)
+
+    var hideOriginalMessage: Boolean
+        get() = bool("hide_original", false)
+        set(v) = put("hide_original", v)
+
+    var showGuide: Boolean
+        get() = bool("guide", false)
+        set(v) = put("guide", v)
+
+    var autoAlign: Boolean
+        get() = bool("auto_align", true)
+        set(v) = put("auto_align", v)
+
+    var haptics: Boolean
+        get() = bool("haptics", true)
+        set(v) = put("haptics", v)
+
+    // Sliders store whole numbers, in dp unless the name says otherwise.
+    var camWidth: Int
+        get() = int("cam_w", 89)
+        set(v) = put("cam_w", v)
+    var camHeight: Int
+        get() = int("cam_h", 20)
+        set(v) = put("cam_h", v)
+    var camTop: Int
+        get() = int("cam_top", 7)
+        set(v) = put("cam_top", v)
+    var camOffsetX: Int
+        get() = int("cam_x", 3)
+        set(v) = put("cam_x", v)
+    var expandedWidth: Int
+        get() = int("exp_w", 296)
+        set(v) = put("exp_w", v)
+    var sideMargin: Int
+        get() = int("side", 38)
+        set(v) = put("side", v)
+    var opacity: Int
+        get() = int("opacity", 85)
+        set(v) = put("opacity", v)
+    var screenTime: Int
+        get() = int("time", 10)
+        set(v) = put("time", v)
+    var textScale: Int
+        get() = int("text", 100)
+        set(v) = put("text", v)
 
     /** Raw text the user typed, kept as is so the field shows what they wrote. */
     var extraHiddenRaw: String
@@ -29,5 +93,15 @@ class Prefs(context: Context) {
         hideInLandscape = hideInLandscape,
         hideOverBanks = hideOverBanks,
         extraHiddenPackages = HiddenApps.parseUserList(extraHiddenRaw),
+    )
+
+    fun appearance() = Appearance(
+        calibration = Calibration(camWidth.toFloat(), camHeight.toFloat(), camTop.toFloat(), camOffsetX.toFloat(), autoAlign),
+        expandedWidthDp = expandedWidth.toFloat(),
+        compactSideMarginDp = sideMargin.toFloat(),
+        opacityPercent = opacity,
+        screenTimeSeconds = screenTime,
+        textScalePercent = textScale,
+        haptics = haptics,
     )
 }

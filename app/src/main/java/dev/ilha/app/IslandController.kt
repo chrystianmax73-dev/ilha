@@ -1,10 +1,12 @@
 package dev.ilha.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -13,18 +15,24 @@ import android.telecom.TelecomManager
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
-import android.app.PendingIntent
 import android.widget.Toast
+import dev.ilha.core.ActivityKind
 import dev.ilha.core.CallKind
+import dev.ilha.core.CutoutDp
+import dev.ilha.core.Geometry
+import dev.ilha.core.IslandItem
 import dev.ilha.core.Orientation
+import dev.ilha.core.Presenter
 import dev.ilha.core.ScreenContext
 import dev.ilha.core.VisibilityPolicy
 
 /**
- * Owns the island window. The window exists only while a call is active and the policy allows it.
+ * Owns the island window. The window exists only while something is on show and the policy allows it.
  * Otherwise it is removed from the WindowManager, so nothing is left on screen for another app to see.
  */
 class IslandController(private val context: Context) : IslandView.Listener {
+    private class Entry(val item: IslandItem, var content: IslandContent, val defaultExpanded: Boolean)
+
     private val wm = context.getSystemService(WindowManager::class.java)
     private val dm = context.getSystemService(DisplayManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -32,14 +40,15 @@ class IslandController(private val context: Context) : IslandView.Listener {
     private val foreground = ForegroundApp(context)
     private val handler = Handler(Looper.getMainLooper())
 
-    private var call: ActiveCall? = null
+    private val entries = LinkedHashMap<String, Entry>()
     private var view: IslandView? = null
+    private var shownId: String? = null
 
     private val poll = object : Runnable {
         override fun run() {
             evaluate()
-            // Polling runs only during a call, so an idle phone does no work at all.
-            if (call != null) handler.postDelayed(this, POLL_MS)
+            // Polling runs only while something is on the list, so an idle phone does no work at all.
+            if (entries.isNotEmpty()) handler.postDelayed(this, POLL_MS)
         }
     }
 
@@ -53,38 +62,70 @@ class IslandController(private val context: Context) : IslandView.Listener {
         dm.registerDisplayListener(displayListener, handler)
     }
 
-    fun onCall(next: ActiveCall) {
-        val previous = call
-        call = next
-        // A call that goes from ringing to answered collapses; a new call opens expanded.
-        if (previous?.key != next.key) detach()
-        else view?.show(next, startExpanded = false)
+    /** Adds or updates an activity. [ttlMs] makes it vanish by itself; null keeps it until [remove]. */
+    fun post(content: IslandContent, defaultExpanded: Boolean, ttlMs: Long? = null) {
+        val now = System.currentTimeMillis()
+        val old = entries[content.id]
+        // An update keeps its place in the queue and its clock; only new activities start fresh.
+        val item = IslandItem(content.id, content.kind, old?.item?.postedAt ?: now, if (old == null) ttlMs?.let { now + it } else old.item.expiresAt)
+        entries[content.id] = Entry(item, content, defaultExpanded)
         handler.removeCallbacks(poll)
         handler.post(poll)
     }
 
-    fun onCallEnded(key: String) {
-        if (call?.key != key) return
-        call = null
-        handler.removeCallbacks(poll)
-        detach()
+    fun remove(id: String) {
+        if (entries.remove(id) != null) evaluate()
     }
 
-    /** Fakes an incoming call so the island can be tried without a real one. */
-    fun simulate() {
-        onCall(ActiveCall(SIMULATED_KEY, "Chamada de teste", CallKind.INCOMING, answer = null, decline = null))
+    /** Re-reads the settings and redraws. Called while the user drags a slider. */
+    fun refresh() = evaluate()
+
+    fun setGuide(on: Boolean) {
+        if (on) post(IslandContent(GUIDE_ID, ActivityKind.GUIDE), defaultExpanded = false) else remove(GUIDE_ID)
+    }
+
+    /** Fakes an activity so each look can be tried without waiting for a real one. */
+    fun simulate(kind: ActivityKind) {
+        when (kind) {
+            ActivityKind.CALL -> post(
+                IslandContent(
+                    SIM_CALL, kind, "Maria", context.getString(R.string.call_incoming),
+                    call = CallInfo(CallKind.INCOMING, null, null),
+                ),
+                defaultExpanded = true, ttlMs = 15_000,
+            )
+            ActivityKind.MESSAGE -> post(
+                IslandContent(SIM_MSG, kind, "João", "Chegando em 5 minutos, pode descer?"),
+                defaultExpanded = true, ttlMs = prefs.screenTime * 1000L,
+            )
+            ActivityKind.CHARGING -> post(
+                IslandContent(SIM_CHARGE, kind, "Carregando", "54%", trailing = "54%"),
+                defaultExpanded = true, ttlMs = 4_000,
+            )
+            ActivityKind.MUSIC -> post(
+                IslandContent(
+                    SIM_MUSIC, kind, "Música de teste", "Artista",
+                    media = MediaInfo(true, null, null, null),
+                ),
+                defaultExpanded = false, ttlMs = 45_000,
+            )
+            ActivityKind.GUIDE -> setGuide(true)
+        }
     }
 
     fun shutdown() {
         handler.removeCallbacksAndMessages(null)
         dm.unregisterDisplayListener(displayListener)
         detach()
-        call = null
+        entries.clear()
     }
 
     private fun evaluate() {
-        val current = call
-        if (current == null || !prefs.enabled || !Settings.canDrawOverlays(context)) {
+        val now = System.currentTimeMillis()
+        entries.values.removeAll { it.item.expiresAt != null && it.item.expiresAt <= now }
+        val picked = Presenter.pick(entries.values.map { it.item }, now)
+        val entry = picked?.let { entries[it.id] }
+        if (entry == null || !prefs.enabled || !Settings.canDrawOverlays(context)) {
             detach()
             return
         }
@@ -93,35 +134,67 @@ class IslandController(private val context: Context) : IslandView.Listener {
             foregroundPackage = foreground.current(),
             screenOn = power.isInteractive,
         )
-        if (VisibilityPolicy.shouldShow(screen, prefs.visibility())) attach(current) else detach()
+        // The calibration guide is for placing the pill, so it shows over everything except landscape.
+        val allowed = if (entry.item.kind == ActivityKind.GUIDE) {
+            screen.orientation == Orientation.PORTRAIT && screen.screenOn
+        } else {
+            VisibilityPolicy.shouldShow(screen, prefs.visibility())
+        }
+        if (allowed) show(entry) else detach()
     }
 
-    private fun attach(current: ActiveCall) {
-        if (view != null) return
-        val v = IslandView(context, this)
-        val params = WindowManager.LayoutParams(
+    private fun show(entry: Entry) {
+        val appearance = prefs.appearance()
+        val placement = Geometry.placement(appearance.calibration, cutout(), screenWidthDp())
+        val v = view ?: IslandView(context, this).also { created ->
+            val ok = runCatching { wm.addView(created, params(placement)) }.isSuccess
+            if (!ok) return
+            view = created
+        }
+        runCatching { wm.updateViewLayout(v, params(placement)) }
+        // A different winner starts fresh; the same one only has its text or settings refreshed.
+        if (shownId != entry.item.id) shownId = null
+        v.bind(entry.content, placement, appearance, entry.defaultExpanded)
+        shownId = entry.item.id
+    }
+
+    private fun params(p: dev.ilha.core.Placement): WindowManager.LayoutParams {
+        val d = context.resources.displayMetrics.density
+        return WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (context.resources.displayMetrics.density * TOP_MARGIN_DP).toInt()
+            x = (p.offsetXDp * d).toInt()
+            y = (p.topDp * d).toInt()
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             title = "ilha"
         }
-        v.show(current, startExpanded = current.kind == CallKind.INCOMING)
-        runCatching { wm.addView(v, params) }.onSuccess { view = v }
     }
 
     private fun detach() {
         val v = view ?: return
         view = null
+        shownId = null
         runCatching { wm.removeViewImmediate(v) }
     }
+
+    private fun screenWidthDp() = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
+
+    /** The camera cut-out on the top edge, or null when the phone reports none. */
+    private fun cutout(): CutoutDp? = runCatching {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val rect = wm.currentWindowMetrics.windowInsets.displayCutout?.boundingRectTop ?: return null
+        if (rect.isEmpty) return null
+        val d = context.resources.displayMetrics.density
+        CutoutDp(rect.left / d, rect.top / d, rect.right / d, rect.bottom / d)
+    }.getOrNull()
 
     @Suppress("DEPRECATION")
     private fun orientation(): Orientation {
@@ -130,31 +203,38 @@ class IslandController(private val context: Context) : IslandView.Listener {
         return if (m.widthPixels > m.heightPixels) Orientation.LANDSCAPE else Orientation.PORTRAIT
     }
 
-    override fun onAnswer() {
-        val c = call ?: return
-        if (c.key == SIMULATED_KEY) return simulated("atender")
-        if (!send(c.answer)) {
+    private fun current(): IslandContent? = shownId?.let { entries[it]?.content }
+
+    override fun onAction(action: IslandView.Action) {
+        val c = current() ?: return
+        val simulated = c.id.startsWith("sim-")
+        when (action) {
+            IslandView.Action.ANSWER -> if (simulated) toast("Teste: atender") else answer(c)
+            IslandView.Action.DECLINE -> if (simulated) { toast("Teste: recusar"); remove(c.id) } else decline(c)
+            IslandView.Action.OPEN -> if (!simulated) send(c.open)
+            IslandView.Action.PREVIOUS -> c.media?.previous?.invoke()
+            IslandView.Action.PLAY_PAUSE -> c.media?.playPause?.invoke()
+            IslandView.Action.NEXT -> c.media?.next?.invoke()
+        }
+    }
+
+    private fun answer(c: IslandContent) {
+        val call = c.call ?: return
+        if (!send(call.answer)) {
             // The dialer gave no button, or it no longer works. The phone's own answer call is the fallback.
             if (canUseTelecom()) runCatching { telecom().acceptRingingCall() }
-            else Toast.makeText(context, "Permita \"Atender chamadas\" nas configurações da Ilha.", Toast.LENGTH_LONG).show()
+            else toast("Permita \"Atender chamadas\" nas configurações da Ilha.")
         }
     }
 
-    override fun onDecline() {
-        val c = call ?: return
-        if (c.key == SIMULATED_KEY) {
-            simulated("recusar")
-            onCallEnded(SIMULATED_KEY)
-            return
-        }
-        if (!send(c.decline) && canUseTelecom()) runCatching { telecom().endCall() }
+    private fun decline(c: IslandContent) {
+        val call = c.call ?: return
+        if (!send(call.decline) && canUseTelecom()) runCatching { telecom().endCall() }
     }
 
-    private fun send(intent: PendingIntent?): Boolean =
-        intent != null && runCatching { intent.send() }.isSuccess
+    private fun send(intent: PendingIntent?): Boolean = intent != null && runCatching { intent.send() }.isSuccess
 
-    private fun simulated(what: String) =
-        Toast.makeText(context, "Teste: tocou em $what. Em uma chamada real isso aciona o telefone.", Toast.LENGTH_SHORT).show()
+    private fun toast(s: String) = Toast.makeText(context, s, Toast.LENGTH_SHORT).show()
 
     private fun telecom() = context.getSystemService(TelecomManager::class.java)
 
@@ -166,8 +246,11 @@ class IslandController(private val context: Context) : IslandView.Listener {
         @Volatile
         var instance: IslandController? = null
 
-        private const val SIMULATED_KEY = "ilha-simulated"
-        private const val POLL_MS = 1_000L
-        private const val TOP_MARGIN_DP = 10f
+        const val GUIDE_ID = "guide"
+        private const val SIM_CALL = "sim-call"
+        private const val SIM_MSG = "sim-message"
+        private const val SIM_CHARGE = "sim-charging"
+        private const val SIM_MUSIC = "sim-music"
+        private const val POLL_MS = 1_500L
     }
 }
