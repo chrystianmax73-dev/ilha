@@ -27,7 +27,7 @@ O Android só aceita atualizar um app se o APK novo for assinado com a **mesma c
    - `ILHA_KEY_PASSWORD`
 3. A partir daí o CI gera o APK assinado (`ilha-apk`) e o número de versão sobe a cada execução.
 
-A chave nunca entra no repositório (`*.jks` está no `.gitignore`).
+A chave nunca entra no repositório (`*.jks` está no `.gitignore`). Detalhes e a impressão digital (SHA-256) em [`docs/ASSINATURA.md`](docs/ASSINATURA.md). O que está decidido e pendente fica em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Estrutura
 
