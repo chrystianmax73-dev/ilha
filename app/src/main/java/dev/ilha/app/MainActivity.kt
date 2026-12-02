@@ -152,6 +152,7 @@ class MainActivity : Activity() {
             slider(c, "Tempo na tela", 3, 20, { prefs.screenTime }, { prefs.screenTime = it }, " s")
             slider(c, "Tamanho do texto", 80, 140, { prefs.textScale }, { prefs.textScale = it }, "%")
             slider(c, "Largura da ilha expandida", 220, 380, { prefs.expandedWidth }, { prefs.expandedWidth = it }, " dp")
+            slider(c, "Largura máxima do compacto (nomes longos são cortados)", 100, 220, { prefs.compactMax }, { prefs.compactMax = it }, " dp")
             slider(c, "Margem lateral do compacto", 20, 70, { prefs.sideMargin }, { prefs.sideMargin = it }, " dp")
         })
 

@@ -428,15 +428,18 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             val sample = when (c.kind) { ActivityKind.TIMER -> "88:88:88"; ActivityKind.TRANSFER -> "100%"; ActivityKind.NAV -> "8,8 km"; else -> "88 min" }
             val p = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics); isFakeBoldText = true }
             val w = maxOf(p.measureText(sample), p.measureText(c.compact.orEmpty())) / density
-            return (w + 22f).coerceIn(base, MAX_SLOT_DP)
+            return (w + 22f).coerceIn(base, slotLimit())
         }
         if (c.kind != ActivityKind.MESSAGE) return base
         val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
         val nameDp = paint.measureText(c.title) / density
         // Both sides get the same room so the camera stays in the middle of the pill.
         val badge = if (c.count > 1) 20f else 0f
-        return (nameDp + 20f + badge).coerceIn(base, MAX_SLOT_DP)
+        // A long name is cut short with "…" rather than letting the pill run over the status bar's icons.
+        return (nameDp + 20f + badge).coerceIn(base, slotLimit())
     }
+
+    private fun slotLimit() = Geometry.compactSlotLimit(placement.cameraWidthDp, appearance.compactMaxWidthDp, appearance.compactSideMarginDp)
 
     private fun buildCompact(c: IslandContent, slotDp: Float) {
         liveCompactText = null
@@ -870,7 +873,6 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val GREEN = 0xFF30D158.toInt()
         val RED = 0xFFFF453A.toInt()
         val GUIDE_GREY = 0xFF555555.toInt()
-        const val MAX_SLOT_DP = 120f
         const val OUT_MS = 300L
     }
 }

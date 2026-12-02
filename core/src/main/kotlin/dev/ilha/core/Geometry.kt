@@ -22,6 +22,11 @@ data class Appearance(
     val expandedWidthDp: Float = 296f,
     /** Extra space on each side of the camera in the compact pill, for the icon and the indicator. */
     val compactSideMarginDp: Float = 38f,
+    /**
+     * The widest the compact pill may get, camera included. Past this it would run over the status bar's
+     * own icons (mute, Wi-Fi, signal), so a long name is cut short instead of making the pill wider.
+     */
+    val compactMaxWidthDp: Float = 150f,
     val opacityPercent: Int = 85,
     val screenTimeSeconds: Int = 10,
     val textScalePercent: Int = 100,
@@ -56,6 +61,10 @@ object Geometry {
     /** Keeps the expanded pill inside the screen, with a small gap each side. */
     fun expandedWidth(wanted: Float, screenWidthDp: Float): Float =
         wanted.coerceIn(MIN_EXPANDED_DP, (screenWidthDp - 16f).coerceAtLeast(MIN_EXPANDED_DP))
+
+    /** How much room each side of the camera may have in the compact pill. Never less than [minSlotDp]. */
+    fun compactSlotLimit(cameraWidthDp: Float, maxWidthDp: Float, minSlotDp: Float): Float =
+        ((maxWidthDp - cameraWidthDp) / 2f).coerceAtLeast(minSlotDp)
 
     fun compactWidth(placement: Placement, sideMarginDp: Float): Float =
         placement.cameraWidthDp + 2 * sideMarginDp

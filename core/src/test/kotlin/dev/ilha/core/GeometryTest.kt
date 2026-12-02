@@ -39,4 +39,11 @@ class GeometryTest {
 
     @Test fun compactWidthAddsBothSides() =
         assertEquals(165f, Geometry.compactWidth(Placement(89f, 20f, 7f, 0f), 38f))
+
+    @Test fun compactSlotNeverPassesTheMaximumWidth() {
+        // camera 20, at most 150 wide: 65 each side
+        assertEquals(65f, Geometry.compactSlotLimit(20f, 150f, 38f))
+        // a small maximum still leaves the normal side margin
+        assertEquals(38f, Geometry.compactSlotLimit(20f, 60f, 38f))
+    }
 }

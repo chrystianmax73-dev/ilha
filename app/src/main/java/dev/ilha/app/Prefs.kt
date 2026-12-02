@@ -126,6 +126,9 @@ class Prefs(context: Context) {
     var expandedWidth: Int
         get() = int("exp_w", 296)
         set(v) = put("exp_w", v)
+    var compactMax: Int
+        get() = int("compact_max", 150)
+        set(v) = put("compact_max", v)
     var sideMargin: Int
         get() = int("side", 38)
         set(v) = put("side", v)
@@ -163,6 +166,7 @@ class Prefs(context: Context) {
         calibration = Calibration(camWidth.toFloat(), camHeight.toFloat(), camTop.toFloat(), camOffsetX.toFloat(), autoAlign),
         expandedWidthDp = expandedWidth.toFloat(),
         compactSideMarginDp = sideMargin.toFloat(),
+        compactMaxWidthDp = compactMax.toFloat(),
         opacityPercent = opacity,
         screenTimeSeconds = screenTime,
         textScalePercent = textScale,
