@@ -15,6 +15,17 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- Lets the user exempt the app from battery saving, which on some phones stops the notification reader. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Needed to show each app's own icon (Android 11+ hides other apps unless declared). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- No INTERNET permission on purpose: nothing leaves the phone. -->
     <!-- No accessibility service on purpose: banking apps flag it. -->
 

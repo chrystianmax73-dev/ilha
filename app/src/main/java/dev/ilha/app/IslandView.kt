@@ -305,7 +305,8 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
         val nameDp = paint.measureText(c.title) / density
         // Both sides get the same room so the camera stays in the middle of the pill.
-        return (nameDp + 20f).coerceIn(base, MAX_SLOT_DP)
+        val badge = if (c.count > 1) 20f else 0f
+        return (nameDp + 20f + badge).coerceIn(base, MAX_SLOT_DP)
     }
 
     private fun buildCompact(c: IslandContent, slotDp: Float) {
@@ -333,10 +334,16 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
         ActivityKind.CALL -> context.getDrawable(R.drawable.ic_call)?.mutate()?.also { it.setTint(GREEN) }
         ActivityKind.CHARGING -> context.getDrawable(android.R.drawable.ic_lock_idle_charging)?.mutate()?.also { it.setTint(GREEN) }
         ActivityKind.AUDIO -> context.getDrawable(audioIcon(c.audio?.type))?.mutate()
-        // Small icons are one-colour shapes meant to be tinted. A chat bubble stands in when there is none.
-        ActivityKind.MESSAGE -> (c.icon?.constantState?.newDrawable() ?: context.getDrawable(android.R.drawable.sym_action_chat))
-            ?.mutate()?.also { it.setTint(Color.WHITE) }
+        // The app's own icon, as the phone shows it. Failing that, its small icon (a one-colour shape meant to be
+        // tinted), and failing that a chat bubble.
+        ActivityKind.MESSAGE -> if (c.appIcon != null) c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon
+            else (c.icon?.constantState?.newDrawable() ?: context.getDrawable(android.R.drawable.sym_action_chat))
+                ?.mutate()?.also { it.setTint(Color.WHITE) }
         else -> c.icon?.constantState?.newDrawable()?.mutate()
+    }
+
+    private fun roundOutline(radius: Float) = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, radius)
     }
 
     private fun audioIcon(type: AudioType?) = when (type) {
@@ -348,11 +355,9 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     private fun leadingIcon(c: IslandContent, size: Int): View = ImageView(context).apply {
         setImageDrawable(appIcon(c))
         layoutParams = LayoutParams(size, size)
-        if (c.kind == ActivityKind.MUSIC) {
+        if (c.kind == ActivityKind.MUSIC || (c.kind == ActivityKind.MESSAGE && c.appIcon != null)) {
             clipToOutline = true
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(4f))
-            }
+            outlineProvider = roundOutline(dp(4f))
         }
     }
 
@@ -363,8 +368,26 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
             this.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
         }
         // The sender's name, small and plain, right of the camera.
-        c.kind == ActivityKind.MESSAGE -> label(c.title, 12f, Color.WHITE, bold = true).apply {
+        c.kind == ActivityKind.MESSAGE -> LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(slotPx - dp(16f).toInt(), LayoutParams.WRAP_CONTENT)
+            val room = slotPx - dp(16f).toInt() - (if (c.count > 1) dp(26f).toInt() else 0)
+            addView(label(c.title, 12f, Color.WHITE, bold = true).apply { maxWidth = room })
+            // How many in a row from the same sender.
+            if (c.count > 1) addView(
+                TextView(context).apply {
+                    text = c.count.toString()
+                    textSize = 10f
+                    setTextColor(0xFF1A1206.toInt())
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    minWidth = dp(14f).toInt()
+                    setPadding(dp(4f).toInt(), 0, dp(4f).toInt(), 0)
+                    this.background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(0xFFFF7A59.toInt()) }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(14f).toInt()).apply { marginStart = dp(5f).toInt() },
+            )
         }
         c.kind == ActivityKind.AUDIO -> when (c.audio?.type) {
             AudioType.BUDS -> c.audio.level?.let { label("$it%", 11f, GREEN, bold = true) }
@@ -432,6 +455,14 @@ class IslandView(context: Context, private val listener: Listener) : FrameLayout
     }
 
     private fun bigIcon(c: IslandContent): View? {
+        if (c.kind == ActivityKind.MESSAGE && c.appIcon != null) {
+            return ImageView(context).apply {
+                setImageDrawable(c.appIcon.constantState?.newDrawable()?.mutate() ?: c.appIcon)
+                scaleType = ImageView.ScaleType.FIT_XY
+                clipToOutline = true
+                outlineProvider = roundOutline(dp(10f))
+            }
+        }
         val round = c.kind == ActivityKind.CALL || c.kind == ActivityKind.CHARGING || c.kind == ActivityKind.AUDIO
         val drawable: Drawable = when (c.kind) {
             ActivityKind.CALL, ActivityKind.CHARGING -> appIcon(c)

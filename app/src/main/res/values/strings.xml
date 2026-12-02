@@ -15,4 +15,5 @@
     <string name="car_on">Carro conectado</string>
     <string name="car_on_sub">Áudio pelo Bluetooth do carro</string>
     <string name="car_off">Carro desconectado</string>
+    <string name="n_new_messages">%d novas mensagens</string>
 </resources>

@@ -21,6 +21,11 @@ data class IslandContent(
     /** Battery percent, for the charging view. */
     val level: Int? = null,
     val audio: AudioInfo? = null,
+    /** The app's own launcher icon, for messages and other notifications. */
+    val appIcon: Drawable? = null,
+    val appName: String? = null,
+    /** How many messages the sender has sent in a row. Over one, the pill shows a counter. */
+    val count: Int = 1,
     /** The pill folds back to compact after this long, then leaves when its own time is up. */
     val collapseAfterMs: Long? = null,
 )

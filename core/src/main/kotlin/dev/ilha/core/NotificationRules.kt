@@ -1,0 +1,90 @@
+package dev.ilha.core
+
+/** What the island needs to know about a notification to decide on it. No text: only facts about it. */
+data class NotifInfo(
+    val packageName: String,
+    /** `Notification.category`, such as "msg", "call", "email". Many apps leave it empty. */
+    val category: String?,
+    /** `Notification.EXTRA_TEMPLATE`, which says if the app used the messaging style. */
+    val template: String?,
+    val ongoing: Boolean = false,
+    val groupSummary: Boolean = false,
+    val foregroundService: Boolean = false,
+    val hasTitleOrText: Boolean = true,
+    val hasProgress: Boolean = false,
+    val isMedia: Boolean = false,
+    val ownPackage: Boolean = false,
+)
+
+data class NotifSettings(
+    val showMessages: Boolean = true,
+    /** Notifications that are not messages: email, social, reminders, and apps with no category. */
+    val showOthers: Boolean = true,
+    val hideBanks: Boolean = true,
+    /** Apps whose notifications the island never reads, and never shows over. */
+    val hiddenPackages: Set<String> = emptySet(),
+    /** Apps the user chose to ignore for notifications only. */
+    val ignoredPackages: Set<String> = emptySet(),
+)
+
+enum class NotifKind { CALL, MESSAGE, OTHER }
+
+enum class SkipReason {
+    OWN, SUMMARY, SERVICE, ONGOING, MEDIA, PROGRESS, CATEGORY, SYSTEM, HIDDEN_APP, IGNORED_APP, EMPTY, MESSAGES_OFF, OTHERS_OFF, DUPLICATE,
+}
+
+sealed interface NotifDecision {
+    data class Show(val kind: NotifKind) : NotifDecision
+    data class Skip(val reason: SkipReason) : NotifDecision
+}
+
+object NotificationRules {
+    private val SYSTEM_PACKAGES = setOf("android", "com.android.systemui")
+
+    /** Categories that belong to other kinds of activity (progress, navigation, timers) or to the system. */
+    private val OTHER_ACTIVITY_CATEGORIES = setOf(
+        "service", "sys", "err", "navigation", "stopwatch", "alarm", "status", "workout", "location_sharing",
+    )
+
+    fun decide(n: NotifInfo, s: NotifSettings): NotifDecision {
+        if (n.ownPackage) return skip(SkipReason.OWN)
+        // A call always gets through, ongoing or not, whatever else is true.
+        if (n.category == "call") return NotifDecision.Show(NotifKind.CALL)
+        if (n.groupSummary) return skip(SkipReason.SUMMARY)
+        if (n.foregroundService) return skip(SkipReason.SERVICE)
+        if (n.isMedia || n.category == "transport") return skip(SkipReason.MEDIA)
+        if (n.hasProgress || n.category == "progress") return skip(SkipReason.PROGRESS)
+        if (n.category in OTHER_ACTIVITY_CATEGORIES) return skip(SkipReason.CATEGORY)
+        if (n.ongoing) return skip(SkipReason.ONGOING)
+        if (n.packageName in SYSTEM_PACKAGES) return skip(SkipReason.SYSTEM)
+        // Banking apps carry codes and balances: the island never reads them.
+        if (n.packageName in s.hiddenPackages || (s.hideBanks && HiddenApps.isBank(n.packageName))) return skip(SkipReason.HIDDEN_APP)
+        if (n.packageName in s.ignoredPackages) return skip(SkipReason.IGNORED_APP)
+        if (!n.hasTitleOrText) return skip(SkipReason.EMPTY)
+
+        val isMessage = n.category == "msg" || n.category == "missed_call" || n.template?.endsWith("MessagingStyle") == true
+        return if (isMessage) {
+            if (s.showMessages) NotifDecision.Show(NotifKind.MESSAGE) else skip(SkipReason.MESSAGES_OFF)
+        } else {
+            if (s.showOthers) NotifDecision.Show(NotifKind.OTHER) else skip(SkipReason.OTHERS_OFF)
+        }
+    }
+
+    private fun skip(r: SkipReason) = NotifDecision.Skip(r)
+}
+
+/**
+ * Drops an update that says the same thing as the last one for the same notification.
+ * Apps repost a notification to change a progress bar or a badge; each repost would otherwise reopen the island.
+ */
+class RateGate(private val sameWithinMs: Long = 60_000) {
+    private val last = HashMap<String, Pair<Int, Long>>()
+
+    fun allow(key: String, signature: Int, now: Long): Boolean {
+        val prev = last[key]
+        if (prev != null && prev.first == signature && now - prev.second < sameWithinMs) return false
+        last[key] = signature to now
+        if (last.size > 200) last.entries.removeAll { now - it.value.second > sameWithinMs }
+        return true
+    }
+}

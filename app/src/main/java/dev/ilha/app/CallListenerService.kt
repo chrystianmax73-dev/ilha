@@ -11,7 +11,11 @@ import androidx.core.os.BundleCompat
 import dev.ilha.core.ActivityKind
 import dev.ilha.core.CallActions
 import dev.ilha.core.CallRole
-import dev.ilha.core.HiddenApps
+import dev.ilha.core.NotifDecision
+import dev.ilha.core.NotifInfo
+import dev.ilha.core.NotifKind
+import dev.ilha.core.NotificationRules
+import dev.ilha.core.RateGate
 
 /**
  * The one background service. It reads notifications (calls and messages), follows the music
@@ -27,6 +31,11 @@ class CallListenerService : NotificationListenerService() {
     private var battery: BatteryMonitor? = null
     private var audio: AudioMonitor? = null
     private var lastBuds: IslandContent? = null
+    private val gate = RateGate()
+    private val counts = HashMap<String, Pair<Int, Long>>()
+    private val idByKey = HashMap<String, String>()
+    /** Notifications this service removed itself, so their removal is not taken as the user dismissing them. */
+    private val cancelledByUs = HashSet<String>()
     private lateinit var prefs: Prefs
 
     override fun onListenerConnected() {
@@ -61,7 +70,8 @@ class CallListenerService : NotificationListenerService() {
         }.also { it.start() }
 
         // A call may already be ringing when the listener starts.
-        runCatching { activeNotifications?.forEach(::handle) }
+        // Only calls: messages already sitting in the shade are old news and would flood the island.
+        runCatching { activeNotifications?.forEach { handle(it, initial = true) } }
     }
 
     override fun onListenerDisconnected() {
@@ -70,23 +80,43 @@ class CallListenerService : NotificationListenerService() {
         audio?.stop(); audio = null
         controller?.shutdown(); controller = null
         IslandController.instance = null
+        // Android (and phone makers' battery savers) can drop a notification reader. Without this it stays
+        // dropped, and no notification reaches the island until the app is opened again.
+        if (Prefs(this).enabled) runCatching { requestRebind(ComponentName(this, CallListenerService::class.java)) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = handle(sbn)
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (cancelledByUs.remove(sbn.key)) return
+        idByKey.remove(sbn.key)?.let { controller?.remove(it) }
         controller?.remove(sbn.key)
     }
 
-    private fun handle(sbn: StatusBarNotification) {
+    private fun handle(sbn: StatusBarNotification, initial: Boolean = false) {
         val n = sbn.notification
-        when {
-            n.category == Notification.CATEGORY_CALL -> controller?.let { callContent(sbn)?.let { c -> it.post(c, defaultExpanded = c.call?.kind == dev.ilha.core.CallKind.INCOMING) } }
-            n.category == Notification.CATEGORY_MESSAGE -> messageContent(sbn)?.let {
-                controller?.post(it, defaultExpanded = true, ttlMs = prefs.screenTime * 1000L)
-                // Optional: take the original banner away so the message is not shown twice.
-                if (prefs.hideOriginalMessage) cancelNotification(sbn.key)
+        val extras = n.extras
+        val info = NotifInfo(
+            packageName = sbn.packageName,
+            category = n.category,
+            template = extras.getString(Notification.EXTRA_TEMPLATE),
+            ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+            groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+            foregroundService = n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0,
+            hasTitleOrText = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT)
+                .any { !extras.getCharSequence(it).isNullOrBlank() },
+            hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
+            isMedia = extras.containsKey(Notification.EXTRA_MEDIA_SESSION),
+            ownPackage = sbn.packageName == packageName,
+        )
+        val decision = NotificationRules.decide(info, prefs.notifSettings())
+        if (!initial) NotificationLog.add(sbn.packageName, n.category, info.template, decision)
+        if (decision !is NotifDecision.Show) return
+        when (decision.kind) {
+            NotifKind.CALL -> controller?.let { c ->
+                callContent(sbn)?.let { content -> c.post(content, defaultExpanded = content.call?.kind == dev.ilha.core.CallKind.INCOMING) }
             }
+            NotifKind.MESSAGE, NotifKind.OTHER -> if (!initial) postNotification(sbn)
         }
     }
 
@@ -147,35 +177,57 @@ class CallListenerService : NotificationListenerService() {
         )
     }
 
-    private fun messageContent(sbn: StatusBarNotification): IslandContent? {
+    /** Messages and other notifications share one look: the app's icon, who it is from, and a counter. */
+    private fun postNotification(sbn: StatusBarNotification) {
+        val c = controller ?: return
         val n = sbn.notification
-        if (!prefs.showMessages) return null
-        if (sbn.packageName == packageName) return null
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
-        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return null
-        // Never read notifications from banking or hidden apps: they can carry codes and balances.
-        val extra = HiddenApps.parseUserList(prefs.extraHiddenRaw)
-        if (sbn.packageName in extra || (prefs.hideOverBanks && HiddenApps.isBank(sbn.packageName))) return null
-
         val extras = n.extras
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        if (sender.isBlank() && text.isNullOrBlank()) return null
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = (extras.getCharSequence(Notification.EXTRA_TEXT) ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()
 
-        val icon = runCatching { n.smallIcon?.loadDrawable(this) }.getOrNull()
-        return IslandContent(
-            id = sbn.key,
+        // An app reposting the same words (to move a badge, say) must not reopen the island.
+        val now = System.currentTimeMillis()
+        if (!gate.allow(sbn.key, (title + "\u0000" + text).hashCode(), now)) {
+            NotificationLog.addDuplicate(sbn.packageName)
+            return
+        }
+
+        val appName = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrNull()
+        val appIcon = runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull()
+
+        // The same sender in a row is one pill with a counter, not a new pill each time.
+        val id = "msg:${sbn.packageName}:$title"
+        val previous = counts[id]
+        val count = if (previous != null && now - previous.second < COUNT_WINDOW_MS && c.contains(id)) previous.first + 1 else 1
+        counts[id] = count to now
+        idByKey[sbn.key] = id
+
+        // Privacy: the words are shown only when the user turned that on.
+        val body = when {
+            prefs.showMessageText && !text.isNullOrBlank() -> text
+            count > 1 -> getString(R.string.n_new_messages, count)
+            else -> getString(R.string.new_message)
+        }
+        val content = IslandContent(
+            id = id,
             kind = ActivityKind.MESSAGE,
-            title = sender.ifBlank { text.orEmpty() },
-            // Privacy: the text is shown only when the user turned that on.
-            subtitle = if (prefs.showMessageText) (if (sender.isBlank()) null else text) else getString(R.string.new_message),
-            icon = icon,
+            title = title.ifBlank { appName ?: text.orEmpty() },
+            subtitle = if (appName != null) "$body · $appName" else body,
+            icon = runCatching { n.smallIcon?.loadDrawable(this) }.getOrNull(),
+            appIcon = appIcon,
+            appName = appName,
+            count = count,
             open = n.contentIntent,
         )
+        // Compact first, like the prototype. Touch opens the app; press and hold opens the pill.
+        c.post(content, defaultExpanded = false, ttlMs = prefs.screenTime * 1000L, refresh = true)
+        // Optional: take the original banner away so it is not shown twice. Its removal must not end the island.
+        if (prefs.hideOriginalMessage) { cancelledByUs.add(sbn.key); cancelNotification(sbn.key) }
     }
 
     private companion object {
         const val AUDIO_ID = "audio"
+        const val COUNT_WINDOW_MS = 90_000L
 
         // String values of the system call template extras, written out so they work on Android 10.
         const val EXTRA_CALL_TYPE = "android.callType"

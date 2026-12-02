@@ -4,6 +4,7 @@ import android.content.Context
 import dev.ilha.core.Appearance
 import dev.ilha.core.Calibration
 import dev.ilha.core.HiddenApps
+import dev.ilha.core.NotifSettings
 import dev.ilha.core.VisibilitySettings
 
 /** Settings kept on the phone only. */
@@ -30,6 +31,16 @@ class Prefs(context: Context) {
     var showMessages: Boolean
         get() = bool("messages", true)
         set(v) = put("messages", v)
+
+    /** Notifications that are not messages. Off would bring back the old behaviour of ignoring them. */
+    var showOthers: Boolean
+        get() = bool("others", true)
+        set(v) = put("others", v)
+
+    /** Apps whose notifications the island ignores. Raw text, as typed. */
+    var ignoredNotifRaw: String
+        get() = sp.getString("ignored_notif", "").orEmpty()
+        set(v) = sp.edit().putString("ignored_notif", v).apply()
 
     var showMusic: Boolean
         get() = bool("music", true)
@@ -106,6 +117,14 @@ class Prefs(context: Context) {
         hideInLandscape = hideInLandscape,
         hideOverBanks = hideOverBanks,
         extraHiddenPackages = HiddenApps.parseUserList(extraHiddenRaw),
+    )
+
+    fun notifSettings() = NotifSettings(
+        showMessages = showMessages,
+        showOthers = showOthers,
+        hideBanks = hideOverBanks,
+        hiddenPackages = HiddenApps.parseUserList(extraHiddenRaw),
+        ignoredPackages = HiddenApps.parseUserList(ignoredNotifRaw),
     )
 
     fun appearance() = Appearance(

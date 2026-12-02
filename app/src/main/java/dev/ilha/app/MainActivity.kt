@@ -59,6 +59,13 @@ class MainActivity : Activity() {
                 { Build.VERSION.SDK_INT < Build.VERSION_CODES.S || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED }) {
                 requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
             }
+            permission(c, "Sem economia de bateria (mantém a ilha lendo as notificações)",
+                { getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }) {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                }.onFailure { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }
+            note(c, "Em aparelhos Samsung, vale também: Configurações → Bateria → Limites de uso em segundo plano → Apps que nunca entram em repouso → Ilha.")
             permission(c, "Acesso ao uso (esconde a ilha sobre bancos)", { ForegroundApp.hasUsageAccess(this) }) {
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
@@ -71,13 +78,26 @@ class MainActivity : Activity() {
             toggle(c, "Vibração leve", prefs.haptics) { prefs.haptics = it; refresh() }
             toggle(c, "Música na ilha", prefs.showMusic) { prefs.showMusic = it }
             toggle(c, "Mensagens na ilha", prefs.showMessages) { prefs.showMessages = it }
+            toggle(c, "Outras notificações (e-mail, redes sociais, apps sem categoria)", prefs.showOthers) { prefs.showOthers = it }
+            note(c, "Desligado, só as mensagens passam pela ilha. Ligado, quase toda notificação nova aparece, com o ícone do app.")
             toggle(c, "Aviso ao ligar o carregador", prefs.showCharging) { prefs.showCharging = it }
             toggle(c, "Aviso de fones e carro conectando", prefs.showAudio) { prefs.showAudio = it }
             toggle(c, "Mostrar o texto da mensagem (privacidade: desligado)", prefs.showMessageText) { prefs.showMessageText = it }
             note(c, "Desligado, a ilha mostra só o ícone do app e o nome de quem escreveu. Segure a ilha para expandir.")
             toggle(c, "Ocultar a notificação original da mensagem", prefs.hideOriginalMessage) { prefs.hideOriginalMessage = it }
             note(c, "Ocultar a original tira o banner do app. A mensagem some da bandeja depois de mostrada na ilha.")
-            note(c, "Outros apps para esconder (nomes de pacote, separados por vírgula):")
+            note(c, "Apps cujas notificações a ilha ignora (nomes de pacote, separados por vírgula):")
+            c.addView(EditText(this).apply {
+                setText(prefs.ignoredNotifRaw)
+                hint = "com.exemplo.app"
+                setTextColor(Color.WHITE); setHintTextColor(0xFF666670.toInt())
+                addTextChangedListener(object : TextWatcher {
+                    override fun afterTextChanged(s: Editable?) { prefs.ignoredNotifRaw = s?.toString().orEmpty() }
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, x: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, x: Int) = Unit
+                })
+            })
+            note(c, "Apps para esconder a ilha por cima e nunca ler (nomes de pacote, separados por vírgula):")
             c.addView(EditText(this).apply {
                 setText(prefs.extraHiddenRaw)
                 hint = "com.exemplo.app, com.outro.app"
@@ -109,6 +129,17 @@ class MainActivity : Activity() {
             slider(c, "Altura", 10, 60, { prefs.camHeight }, { prefs.camHeight = it }, " dp")
             slider(c, "Distância do topo", 0, 40, { prefs.camTop }, { prefs.camTop = it }, " dp")
             slider(c, "Deslocamento horizontal", -40, 40, { prefs.camOffsetX }, { prefs.camOffsetX = it }, " dp")
+        })
+
+        column.addView(card("Diagnóstico") { c ->
+            note(c, "Mostra as últimas notificações que a ilha viu e por que cada uma passou ou não. Só guarda o nome do app e a categoria, nunca o texto. Se uma notificação não aparecer, abra isto e me mande a cópia.")
+            c.addView(Button(this).apply {
+                text = "Ver registro das notificações"
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xFF0A84FF.toInt()) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) }
+                setOnClickListener { showLog() }
+            })
         })
 
         column.addView(card("5. Testar") { c ->
@@ -238,6 +269,27 @@ class MainActivity : Activity() {
                 if (c == null) toast("Ative o acesso às notificações primeiro.") else c.simulate(kind)
             }
         })
+    }
+
+    private fun showLog() {
+        val view = TextView(this).apply {
+            text = NotificationLog.dump()
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Registro das notificações")
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Copiar") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("registro", NotificationLog.dump()))
+                toast("Copiado")
+            }
+            .setNeutralButton("Limpar") { _, _ -> NotificationLog.clear() }
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     private fun audioTestButton(parent: LinearLayout, text: String, type: AudioType) {

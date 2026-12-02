@@ -72,11 +72,11 @@ class IslandController(private val context: Context) : IslandView.Listener {
     }
 
     /** Adds or updates an activity. [ttlMs] makes it vanish by itself; null keeps it until [remove]. */
-    fun post(content: IslandContent, defaultExpanded: Boolean, ttlMs: Long? = null) {
+    fun post(content: IslandContent, defaultExpanded: Boolean, ttlMs: Long? = null, refresh: Boolean = false) {
         val now = System.currentTimeMillis()
         val old = entries[content.id]
         // An update keeps its place in the queue and its clock; only new activities start fresh.
-        val item = IslandItem(content.id, content.kind, old?.item?.postedAt ?: now, if (old == null) ttlMs?.let { now + it } else old.item.expiresAt)
+        val item = IslandItem(content.id, content.kind, old?.item?.postedAt ?: now, if (old == null || refresh) ttlMs?.let { now + it } else old.item.expiresAt)
         entries[content.id] = Entry(item, content, defaultExpanded)
         content.collapseAfterMs?.let { ms ->
             handler.postDelayed({ if (shownId == content.id) view?.requestExpanded(false) }, ms)
